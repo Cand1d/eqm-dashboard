@@ -302,12 +302,254 @@ def compute_eqm(df, genesis_date, min_window=365, rolling_window=730, signal_sta
 
 # ─── HTML GENERATION ─────────────────────────────────────────────────────────
 
+# ─── TRADING IDEAS ───────────────────────────────────────────────────────────
+# Idea 1: BTC cycle plan. Zones are fixed (transcribed from a shared chart, 2026-11-09);
+# weekly candles, 200-week MA, weekly RSI and the "where are we" status refresh daily.
+
+IDEA_CYCLE_PLAN = {
+    'title': 'BTC Cycle Plan',
+    'source': 'transcribed from a shared chart, 2026-11-09',
+    'display_start': '2020-07-01',
+    'display_end': '2029-07-01',
+    'plans': [
+        {'name': 'PREVIOUS CYCLE PLAN', 'start': '2022-06-13', 'end': '2025-10-13', 'active': False,
+         'zones': [
+             {'kind': 'buy',  'label': 'buy bitcoin',  'lo': 15500, 'hi': 31000},
+             {'kind': 'hold', 'label': 'do nothing',   'lo': 31000, 'hi': 72000},
+             {'kind': 'sell', 'label': 'sell bitcoin', 'lo': 72000, 'hi': 150000},
+         ]},
+        {'name': 'NEW CYCLE PLAN', 'start': '2026-06-01', 'end': '2029-06-25', 'active': True,
+         'zones': [
+             {'kind': 'buy',  'label': 'BUY BITCOIN', 'lo': 50000, 'hi': 94000},
+             {'kind': 'hold', 'label': 'do nothing',  'lo': 94000, 'hi': 150000},
+             {'kind': 'sell', 'label': 'probably dca out in this region', 'lo': 150000, 'hi': 260000},
+         ]},
+    ],
+    'boxes': [
+        {'label': 'aggressive bidding next higher low', 'start': '2026-10-19', 'end': '2029-06-25',
+         'lo': 58000, 'hi': 94000},
+    ],
+    'notes': [
+        {'date': '2022-11-21', 'price': 15500,  'text': 'DCA Start', 'pos': 'bottom'},
+        {'date': '2024-03-11', 'price': 73000,  'text': 'First TPs', 'pos': 'top'},
+        {'date': '2025-10-06', 'price': 126000, 'text': '85% TP reached, moonbag left', 'pos': 'top'},
+        {'date': '2026-06-08', 'price': 59000,  'text': 'DCA Start', 'pos': 'bottom'},
+    ],
+}
+
+
+def fetch_btc_weekly_ohlc(close_fallback=None):
+    """Weekly (Mon-Sun) BTC OHLC. Real daily OHLC from yfinance; falls back to daily closes."""
+    daily = None
+    try:
+        import yfinance as yf
+        raw = yf.download('BTC-USD', start='2014-01-01', progress=False)
+        if isinstance(raw.columns, pd.MultiIndex):
+            raw.columns = raw.columns.get_level_values(0)
+        raw.index = raw.index.tz_localize(None)
+        raw = raw[['Open', 'High', 'Low', 'Close']].dropna()
+        if len(raw) > 1500:
+            daily = raw
+    except Exception as e:
+        print(f"  idea: BTC OHLC fetch failed ({e})")
+    if daily is None:
+        if close_fallback is None or len(close_fallback) < 1500:
+            return None
+        c = close_fallback.astype(float)
+        daily = pd.DataFrame({'Open': c.shift(1).fillna(c), 'High': c, 'Low': c, 'Close': c})
+        daily['High'] = daily[['Open', 'Close']].max(axis=1)
+        daily['Low'] = daily[['Open', 'Close']].min(axis=1)
+        print("  idea: using close-only fallback candles")
+    wk = daily.resample('W-SUN').agg({'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last'}).dropna()
+    wk.index = wk.index - pd.Timedelta(days=6)  # label each bar by its Monday
+    return wk
+
+
+def build_idea_cycle_plan(close_fallback=None, cfg=IDEA_CYCLE_PLAN):
+    wk = fetch_btc_weekly_ohlc(close_fallback)
+    if wk is None or len(wk) < 220:
+        return None
+    close = wk['Close']
+    ma200 = close.rolling(200).mean()
+    delta = close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+    rsi = 100 - 100 / (1 + gain / loss)
+
+    start = pd.Timestamp(cfg['display_start'])
+    view = wk.loc[start:]
+    future = pd.date_range(view.index[-1] + pd.Timedelta(days=7), pd.Timestamp(cfg['display_end']), freq='7D')
+    all_weeks = view.index.append(future)
+    labels = [d.strftime('%Y-%m-%d') for d in all_weeks]
+
+    def snap(date):
+        i = int(np.searchsorted(all_weeks.values, np.datetime64(pd.Timestamp(date)), side='right')) - 1
+        return labels[min(max(i, 0), len(labels) - 1)]
+
+    def series(s, dec):
+        return [None if pd.isna(v) else round(float(v), dec) for v in s.loc[view.index]] + [None] * len(future)
+
+    candles = [[round(float(r.Open), 1), round(float(r.Close), 1), round(float(r.Low), 1), round(float(r.High), 1)]
+               for r in view.itertuples()] + [['-', '-', '-', '-']] * len(future)
+
+    plans = [{'name': p['name'], 'active': p['active'], 'x0': snap(p['start']), 'x1': snap(p['end']),
+              'zones': p['zones']} for p in cfg['plans']]
+    boxes = [{'label': b['label'], 'x0': snap(b['start']), 'x1': snap(b['end']), 'lo': b['lo'], 'hi': b['hi']}
+             for b in cfg['boxes']]
+    notes = [{'x': snap(n['date']), 'price': n['price'], 'text': n['text'], 'pos': n['pos']} for n in cfg['notes']]
+
+    price = float(close.iloc[-1])
+    active = next(p for p in cfg['plans'] if p['active'])
+    zone = next((z for z in active['zones'] if z['lo'] <= price < z['hi']), None)
+    if zone is None:
+        below = price < active['zones'][0]['lo']
+        zone = {'kind': 'out', 'label': 'below the plan' if below else 'above the plan',
+                'lo': None, 'hi': None}
+    status = {
+        'price': round(price, 0),
+        'date': str(wk.index[-1].date()),
+        'plan': active['name'],
+        'zone_kind': zone['kind'], 'zone_label': zone['label'], 'zone_lo': zone['lo'], 'zone_hi': zone['hi'],
+        'rsi': round(float(rsi.iloc[-1]), 1),
+        'ma200': round(float(ma200.iloc[-1]), 0),
+        'vs_ma200': round(price / float(ma200.iloc[-1]) - 1, 4),
+    }
+    return {'title': cfg['title'], 'source': cfg['source'], 'weeks': labels, 'candles': candles,
+            'ma200': series(ma200, 1), 'rsi': series(rsi, 2), 'plans': plans, 'boxes': boxes,
+            'notes': notes, 'status': status, 'last_bar': labels[len(view) - 1]}
+
+
+IDEA_JS = r"""
+let ideaChart = null;
+let showingIdeas = false;
+function hideIdeas() {
+  showingIdeas = false;
+  document.getElementById('ideas').style.display = 'none';
+}
+function showIdeas() {
+  showingOverview = false;
+  showingCycle = false;
+  showingIdeas = true;
+  ['overview', 'cycle', 'chart', 'info-bar', 'range-btns'].forEach(id => document.getElementById(id).style.display = 'none');
+  document.getElementById('ideas').style.display = 'block';
+  buildTabs();
+  renderIdea();
+}
+function renderIdea() {
+  if (!IDEA) return;
+  const st = IDEA.status;
+  const kindColor = {buy: '#00e676', hold: '#ffb74d', sell: '#ff5252', out: '#9598a1'};
+  const zc = kindColor[st.zone_kind] || '#9598a1';
+  const range = st.zone_lo ? ' (' + fmt(st.zone_lo) + ' – ' + fmt(st.zone_hi) + ')' : '';
+  const rsiColor = st.rsi >= 60 ? '#ff5252' : (st.rsi <= 40 ? '#00e676' : '#e0e0e0');
+  const maColor = st.vs_ma200 >= 0 ? '#00c853' : '#ff1744';
+  document.getElementById('idea-status').innerHTML = `
+    <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
+    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${fmt(st.price)}</span></div>
+    <div class="info-item"><span class="info-label">Zone </span><span class="info-value" style="color:${zc}">${st.zone_label.toUpperCase()}${range}</span></div>
+    <div class="info-item"><span class="info-label">Weekly RSI </span><span class="info-value" style="color:${rsiColor}">${st.rsi.toFixed(1)}</span></div>
+    <div class="info-item"><span class="info-label">200W MA </span><span class="info-value">${fmt(st.ma200)}</span> <span style="color:${maColor}">${st.vs_ma200 >= 0 ? '+' : ''}${(st.vs_ma200 * 100).toFixed(0)}%</span></div>
+    <div class="info-item"><span class="info-label">week of ${st.date}</span></div>`;
+
+  if (!ideaChart) ideaChart = echarts.init(document.getElementById('idea-chart'), null, {renderer: 'canvas'});
+  const fill = {buy: 'rgba(0,200,83,0.16)', hold: 'rgba(255,183,77,0.13)', sell: 'rgba(255,82,82,0.16)'};
+  const fillOld = {buy: 'rgba(0,200,83,0.09)', hold: 'rgba(255,183,77,0.07)', sell: 'rgba(255,82,82,0.09)'};
+  const areas = [];
+  IDEA.plans.forEach(p => {
+    const lo = p.zones[0].lo, hi = p.zones[p.zones.length - 1].hi;
+    areas.push([{name: p.name, xAxis: p.x0, yAxis: lo,
+                 itemStyle: {color: 'rgba(0,0,0,0)', borderColor: p.active ? '#8a93a6' : '#4a5060', borderWidth: 1},
+                 label: {position: 'top', color: p.active ? '#fff' : '#9598a1', fontWeight: 700, fontSize: 13}},
+                {xAxis: p.x1, yAxis: hi}]);
+    p.zones.forEach(z => {
+      areas.push([{name: z.label, xAxis: p.x0, yAxis: z.lo,
+                   itemStyle: {color: (p.active ? fill : fillOld)[z.kind]},
+                   label: {position: p.active ? 'insideRight' : 'insideLeft', color: p.active ? '#e0e0e0' : '#9598a1', fontWeight: 600, fontSize: 12}},
+                  {xAxis: p.x1, yAxis: z.hi}]);
+    });
+  });
+  IDEA.boxes.forEach(b => {
+    areas.push([{name: b.label, xAxis: b.x0, yAxis: b.lo,
+                 itemStyle: {color: 'rgba(0,200,83,0.08)', borderColor: '#2ebd85', borderWidth: 1, borderType: 'dashed'},
+                 label: {position: 'insideTopRight', color: '#9be3bf', fontSize: 11}},
+                {xAxis: b.x1, yAxis: b.hi}]);
+  });
+  const notes = IDEA.notes.map(n => ({
+    coord: [n.x, n.price], symbol: 'circle', symbolSize: 7, itemStyle: {color: '#ff8a80'},
+    label: {show: true, formatter: n.text, position: n.pos, distance: 14, color: '#fff', fontWeight: 700, fontSize: 11,
+            backgroundColor: 'rgba(183,80,80,0.85)', padding: [5, 8], borderRadius: 5}
+  }));
+  const priceTicks = [10000, 15000, 20000, 30000, 50000, 70000, 100000, 150000, 200000, 300000];
+
+  ideaChart.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    axisPointer: {link: [{xAxisIndex: 'all'}]},
+    tooltip: {
+      trigger: 'axis', axisPointer: {type: 'cross'},
+      backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
+      formatter: params => {
+        let out = 'week of ' + params[0].axisValue;
+        params.forEach(p => {
+          if (p.seriesName === 'BTC weekly' && Array.isArray(p.data) && p.data[1] !== '-') {
+            out += '<br>O ' + fmt(p.data[1]) + '  H ' + fmt(p.data[4]) + '  L ' + fmt(p.data[3]) + '  C ' + fmt(p.data[2]);
+          } else if (p.seriesName === '200W MA' && p.data != null) {
+            out += '<br>200W MA ' + fmt(p.data);
+          } else if (p.seriesName === 'Weekly RSI' && p.data != null) {
+            out += '<br>RSI ' + p.data.toFixed(1);
+          }
+        });
+        return out;
+      }
+    },
+    grid: [
+      {left: 16, right: 84, top: 12, height: '17%'},
+      {left: 16, right: 84, top: '26%', bottom: 64}
+    ],
+    xAxis: [
+      {type: 'category', data: IDEA.weeks, gridIndex: 0, boundaryGap: true, axisLabel: {show: false},
+       axisTick: {show: false}, axisLine: {lineStyle: {color: '#333'}}},
+      {type: 'category', data: IDEA.weeks, gridIndex: 1, boundaryGap: true,
+       axisLabel: {color: '#888', formatter: v => v.slice(0, 7)}, axisLine: {lineStyle: {color: '#333'}}}
+    ],
+    yAxis: [
+      {type: 'value', gridIndex: 0, min: 20, max: 100, interval: 20, position: 'right',
+       axisLabel: {color: '#888'}, splitLine: {lineStyle: {color: '#1a1a2e'}}},
+      {type: 'log', gridIndex: 1, min: 10000, max: 300000, position: 'right',
+       axisLabel: {color: '#888', formatter: v => fmt(v)}, splitLine: {lineStyle: {color: '#1a1a2e'}}}
+    ],
+    dataZoom: [
+      {type: 'inside', xAxisIndex: [0, 1]},
+      {type: 'slider', xAxisIndex: [0, 1], bottom: 12, height: 22, borderColor: '#333',
+       textStyle: {color: '#888'}, fillerColor: 'rgba(74,158,255,0.12)'}
+    ],
+    series: [
+      {name: 'Weekly RSI', type: 'line', xAxisIndex: 0, yAxisIndex: 0, data: IDEA.rsi, showSymbol: false,
+       lineStyle: {color: '#e0e0e0', width: 1.4},
+       markLine: {silent: true, symbol: 'none', label: {show: false},
+                  lineStyle: {color: '#666', type: 'dashed'}, data: [{yAxis: 50}]},
+       markArea: {silent: true, itemStyle: {color: 'rgba(255,255,255,0.05)'}, data: [[{yAxis: 40}, {yAxis: 60}]]}},
+      {name: 'BTC weekly', type: 'candlestick', xAxisIndex: 1, yAxisIndex: 1, data: IDEA.candles,
+       itemStyle: {color: '#26a69a', color0: '#ef5350', borderColor: '#26a69a', borderColor0: '#ef5350'},
+       markArea: {silent: true, data: areas},
+       markPoint: {silent: true, data: notes},
+       markLine: {silent: true, symbol: 'none', lineStyle: {color: '#4a9eff', type: 'dotted'},
+                  label: {formatter: fmt(st.price), color: '#4a9eff', position: 'end'}, data: [{yAxis: st.price}]}},
+      {name: '200W MA', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: IDEA.ma200, showSymbol: false,
+       lineStyle: {color: '#c8c8c8', width: 1.2, type: 'dashed'}}
+    ]
+  }, true);
+  ideaChart.resize();
+}
+window.addEventListener('resize', () => { if (ideaChart && showingIdeas) ideaChart.resize(); });
+"""
+
 def to_js_data(series, start):
     """Convert pandas Series to [[timestamp_ms, value], ...] for ECharts."""
     s = series.loc[start:].dropna()
     return [[int(d.timestamp() * 1000), round(float(v), 6)] for d, v in zip(s.index, s.values)]
 
-def build_html(all_results, pl_info=None):
+def build_html(all_results, pl_info=None, idea=None):
     # BTC power-law cycle section (chart PNG + stats from btc_powerlaw_chart.py)
     if pl_info:
         dev = pl_info['deviation']
@@ -460,6 +702,7 @@ def build_html(all_results, pl_info=None):
   .info-value.orange {{ color: #ff9100; }}
   .info-value.yellow {{ color: #ffd600; }}
   #chart {{ width: 100%; height: calc(100vh - 100px); min-height: 600px; }}
+  #idea-chart {{ width: 100%; height: calc(100vh - 150px); min-height: 620px; }}
   #overview {{ display: none; padding: 8px 24px; }}
   #overview table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
   #overview th {{ text-align: left; padding: 10px 12px; color: #666; border-bottom: 1px solid #222; font-weight: 600; }}
@@ -488,6 +731,11 @@ def build_html(all_results, pl_info=None):
 </div>
 <div id="overview"></div>
 <div id="cycle" style="display:none; padding: 8px 24px;">{cycle_section}</div>
+<div id="ideas" style="display:none;">
+  <div class="info-bar" id="idea-status"></div>
+  <div id="idea-chart"></div>
+  <div style="font-size:11px;color:#555;text-align:center;padding:2px 24px 6px;">Fixed plan zones ({idea['source'] if idea else ''}) &mdash; weekly candles, 200W MA, weekly RSI and status refresh daily &mdash; an idea, not a validated signal</div>
+</div>
 <div class="info-bar" id="info-bar"></div>
 <div id="chart"></div>
 <div class="footer">Data: yfinance + CryptoCompare | Model: Expectile Regression (IRLS) | Updated: {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M')}<br>This is not financial advice. Do your own research. Past performance does not guarantee future results.</div>
@@ -496,6 +744,7 @@ def build_html(all_results, pl_info=None):
 const DATA = {json.dumps(assets_data)};
 const ASSETS = {json.dumps(list(assets_data.keys()))};
 const HAS_CYCLE = {json.dumps(pl_info is not None)};
+const IDEA = {json.dumps(idea)};
 let currentAsset = ASSETS[0];
 const chart = echarts.init(document.getElementById('chart'), null, {{renderer: 'canvas'}});
 
@@ -559,6 +808,7 @@ let showingCycle = false;
 function showOverview() {{
   showingOverview = true;
   showingCycle = false;
+  hideIdeas();
   document.getElementById('overview').style.display = 'block';
   document.getElementById('cycle').style.display = 'none';
   document.getElementById('chart').style.display = 'none';
@@ -570,6 +820,7 @@ function showOverview() {{
 function showDetail() {{
   showingOverview = false;
   showingCycle = false;
+  hideIdeas();
   document.getElementById('overview').style.display = 'none';
   document.getElementById('cycle').style.display = 'none';
   document.getElementById('chart').style.display = 'block';
@@ -581,6 +832,7 @@ function showDetail() {{
 function showCycle() {{
   showingOverview = false;
   showingCycle = true;
+  hideIdeas();
   document.getElementById('overview').style.display = 'none';
   document.getElementById('cycle').style.display = 'block';
   document.getElementById('chart').style.display = 'none';
@@ -606,10 +858,18 @@ function buildTabs() {{
     cyTab.onclick = () => showCycle();
     el.appendChild(cyTab);
   }}
+  // Trading ideas tab
+  if (IDEA) {{
+    const idTab = document.createElement('div');
+    idTab.className = 'tab' + (showingIdeas ? ' active' : '');
+    idTab.textContent = 'IDEAS';
+    idTab.onclick = () => showIdeas();
+    el.appendChild(idTab);
+  }}
   // Asset tabs
   ASSETS.forEach(a => {{
     const tab = document.createElement('div');
-    tab.className = 'tab' + (!showingOverview && !showingCycle && a === currentAsset ? ' active' : '');
+    tab.className = 'tab' + (!showingOverview && !showingCycle && !showingIdeas && a === currentAsset ? ' active' : '');
     tab.textContent = a;
     tab.onclick = () => {{ currentAsset = a; showDetail(); }};
     el.appendChild(tab);
@@ -834,6 +1094,7 @@ function applyRange() {{
   chart.dispatchAction({{ type: 'dataZoom', start: startPct, end: 100 }});
 }}
 
+{IDEA_JS}
 buildRangeBtns();
 showOverview();
 window.addEventListener('resize', () => chart.resize());
@@ -885,7 +1146,16 @@ if __name__ == '__main__':
         with open(pl_path) as f:
             pl_info = json.load(f)
         print(f"  BTC power-law cycle: fair ${pl_info['fair_value']:,} ({pl_info['deviation']:+.0%})")
-    html = build_html(all_results, pl_info)
+    idea = None
+    try:
+        btc_close = all_results['BTC']['prices'] if 'BTC' in all_results else None
+        idea = build_idea_cycle_plan(btc_close)
+        if idea:
+            st = idea['status']
+            print(f"  Idea '{idea['title']}': ${st['price']:,.0f} in zone '{st['zone_label']}' | RSI {st['rsi']} | 200W MA ${st['ma200']:,.0f}")
+    except Exception as e:
+        print(f"  idea build failed ({e}) — IDEAS tab omitted")
+    html = build_html(all_results, pl_info, idea)
     out = os.path.join(DIR, "eqm_dashboard.html")
     with open(out, 'w') as f:
         f.write(html)
