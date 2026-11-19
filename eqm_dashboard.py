@@ -337,6 +337,31 @@ IDEA_CYCLE_PLAN = {
     ],
 }
 
+# Idea 2: BTC log channel. A straight channel in log price; a "Turbo Bull" runs from the floor to the
+# top band, a "Muted Bull" only to the midline. Channel and boxes are fixed (transcribed from a shared
+# chart, 2026-11-19); weekly candles and the "where are we" status refresh daily.
+
+IDEA_LOG_CHANNEL = {
+    'title': 'BTC Log Channel',
+    'source': 'transcribed from a shared chart, 2026-11-19',
+    'display_start': '2017-05-01',
+    'display_end': '2028-03-01',
+    # floor(t) = floor_at_anchor * exp(growth * years since anchor)
+    'anchor': '2018-01-01', 'floor_at_anchor': 2249.0,
+    'growth': 0.3822,   # ln per year, x1.466 a year
+    'width': 2.1452,    # ln(top / floor), top = 8.54 x floor; the midline is the log midpoint
+    'band': 0.0917,     # shaded band just inside floor and top, ln units (about 9.6%)
+    'line_start': '2017-06-12', 'line_end': '2027-11-15',
+    # lo/hi None = taken from the channel: floor at the start, top at the end
+    'cycles': [
+        {'name': 'Turbo Bull',  'kind': 'turbo',      'start': '2017-07-10', 'end': '2017-12-11', 'lo': 1900,  'hi': 20000},
+        {'name': 'Muted Bull',  'kind': 'muted',      'start': '2018-12-17', 'end': '2019-07-01', 'lo': 3200,  'hi': 11500},
+        {'name': 'Turbo Bull',  'kind': 'turbo',      'start': '2020-03-16', 'end': '2021-04-05', 'lo': 5300,  'hi': 61300},
+        {'name': 'Muted Bull',  'kind': 'muted',      'start': '2022-11-21', 'end': '2025-10-06', 'lo': 15400, 'hi': 126800},
+        {'name': 'Turbo Bull?', 'kind': 'projection', 'start': '2026-06-29', 'end': '2027-08-16', 'lo': None,  'hi': None},
+    ],
+}
+
 
 def fetch_btc_weekly_ohlc(close_fallback=None):
     """Weekly (Mon-Sun) BTC OHLC. Real daily OHLC from yfinance; falls back to daily closes."""
@@ -365,8 +390,9 @@ def fetch_btc_weekly_ohlc(close_fallback=None):
     return wk
 
 
-def build_idea_cycle_plan(close_fallback=None, cfg=IDEA_CYCLE_PLAN):
-    wk = fetch_btc_weekly_ohlc(close_fallback)
+def build_idea_cycle_plan(close_fallback=None, cfg=IDEA_CYCLE_PLAN, wk=None):
+    if wk is None:
+        wk = fetch_btc_weekly_ohlc(close_fallback)
     if wk is None or len(wk) < 220:
         return None
     close = wk['Close']
@@ -414,14 +440,79 @@ def build_idea_cycle_plan(close_fallback=None, cfg=IDEA_CYCLE_PLAN):
         'ma200': round(float(ma200.iloc[-1]), 0),
         'vs_ma200': round(price / float(ma200.iloc[-1]) - 1, 4),
     }
-    return {'title': cfg['title'], 'source': cfg['source'], 'weeks': labels, 'candles': candles,
-            'ma200': series(ma200, 1), 'rsi': series(rsi, 2), 'plans': plans, 'boxes': boxes,
+    note = (f"Fixed plan zones ({cfg['source']}) &mdash; weekly candles, 200W MA, weekly RSI and status "
+            "refresh daily &mdash; an idea, not a validated signal")
+    return {'kind': 'plan', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'weeks': labels,
+            'candles': candles, 'ma200': series(ma200, 1), 'rsi': series(rsi, 2), 'plans': plans, 'boxes': boxes,
             'notes': notes, 'status': status, 'last_bar': labels[len(view) - 1]}
+
+
+def build_idea_log_channel(close_fallback=None, cfg=IDEA_LOG_CHANNEL, wk=None):
+    if wk is None:
+        wk = fetch_btc_weekly_ohlc(close_fallback)
+    if wk is None or len(wk) < 220:
+        return None
+    view = wk.loc[pd.Timestamp(cfg['display_start']):]
+    future = pd.date_range(view.index[-1] + pd.Timedelta(days=7), pd.Timestamp(cfg['display_end']), freq='7D')
+    all_weeks = view.index.append(future)
+    labels = [d.strftime('%Y-%m-%d') for d in all_weeks]
+
+    def snap(date):
+        i = int(np.searchsorted(all_weeks.values, np.datetime64(pd.Timestamp(date)), side='right')) - 1
+        return labels[min(max(i, 0), len(labels) - 1)]
+
+    anchor = pd.Timestamp(cfg['anchor'])
+
+    def floor_at(date):
+        years = (pd.Timestamp(date) - anchor).days / 365.25
+        return cfg['floor_at_anchor'] * float(np.exp(cfg['growth'] * years))
+
+    to_top, to_mid, band = (float(np.exp(cfg[k] * m)) for k, m in (('width', 1), ('width', 0.5), ('band', 1)))
+    l0, l1 = pd.Timestamp(cfg['line_start']), pd.Timestamp(cfg['line_end'])
+    floor = [round(floor_at(d), 1) if l0 <= d <= l1 else None for d in all_weeks]
+    candles = [[round(float(r.Open), 1), round(float(r.Close), 1), round(float(r.Low), 1), round(float(r.High), 1)]
+               for r in view.itertuples()] + [['-', '-', '-', '-']] * len(future)
+
+    cycles = [{'name': c['name'], 'kind': c['kind'], 'x0': snap(c['start']), 'x1': snap(c['end']),
+               'lo': c['lo'] if c['lo'] is not None else round(floor_at(c['start']), 0),
+               'hi': c['hi'] if c['hi'] is not None else round(floor_at(c['end']) * to_top, 0)}
+              for c in cfg['cycles']]
+
+    price, now = float(view['Close'].iloc[-1]), view.index[-1]
+    fl = floor_at(now)
+    pos = float(np.log(price / fl)) / cfg['width']   # 0 = floor, 0.5 = midline, 1 = top
+    if price < fl:
+        zone = ('break', 'below channel floor')
+    elif price <= fl * band:
+        zone = ('floor', 'floor band')
+    elif pos < 0.5:
+        zone = ('lower', 'lower half')
+    elif price < fl * to_top / band:
+        zone = ('upper', 'upper half')
+    elif price <= fl * to_top:
+        zone = ('top', 'top band')
+    else:
+        zone = ('above', 'above channel top')
+    status = {'price': round(price, 0), 'date': str(now.date()), 'zone_kind': zone[0], 'zone_label': zone[1],
+              'pos': round(pos, 4), 'vs_floor': round(price / fl - 1, 4),
+              'floor': round(fl, 0), 'mid': round(fl * to_mid, 0), 'top': round(fl * to_top, 0)}
+    proj = next((c for c in cfg['cycles'] if c['kind'] == 'projection'), None)
+    if proj:
+        fe = floor_at(proj['end'])
+        status.update({'target_date': proj['end'], 'target_turbo': round(fe * to_top, 0),
+                       'target_muted': round(fe * to_mid, 0)})
+    note = (f"Fixed channel and cycle boxes ({cfg['source']}) &mdash; Turbo Bull = floor to top band, "
+            "Muted Bull = floor to midline &mdash; weekly candles and status refresh daily &mdash; "
+            "an idea, not a validated signal")
+    return {'kind': 'channel', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'weeks': labels,
+            'candles': candles, 'floor': floor, 'width': cfg['width'], 'band': cfg['band'], 'cycles': cycles,
+            'status': status}
 
 
 IDEA_JS = r"""
 let ideaChart = null;
 let showingIdeas = false;
+let ideaIdx = 0;
 function hideIdeas() {
   showingIdeas = false;
   document.getElementById('ideas').style.display = 'none';
@@ -436,7 +527,104 @@ function showIdeas() {
   renderIdea();
 }
 function renderIdea() {
-  if (!IDEA) return;
+  if (!IDEAS.length) return;
+  const idea = IDEAS[ideaIdx];
+  const nav = document.getElementById('idea-nav');
+  nav.innerHTML = '';
+  if (IDEAS.length > 1) IDEAS.forEach((d, i) => {
+    const b = document.createElement('div');
+    b.className = 'range-btn' + (i === ideaIdx ? ' active' : '');
+    b.textContent = d.title;
+    b.onclick = () => { ideaIdx = i; renderIdea(); };
+    nav.appendChild(b);
+  });
+  document.getElementById('idea-note').innerHTML = idea.note;
+  if (!ideaChart) ideaChart = echarts.init(document.getElementById('idea-chart'), null, {renderer: 'canvas'});
+  if (idea.kind === 'channel') renderChannelIdea(idea); else renderPlanIdea(idea);
+  ideaChart.resize();
+}
+function renderChannelIdea(IDEA) {
+  const st = IDEA.status;
+  const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M' : '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K';
+  const zoneColor = {break: '#ff5252', floor: '#00e676', lower: '#e0e0e0', upper: '#e0e0e0', top: '#ffb74d', above: '#ff5252'};
+  const zc = zoneColor[st.zone_kind] || '#e0e0e0';
+  const target = st.target_date ? `
+    <div class="info-item"><span class="info-label">By ${st.target_date.slice(0, 7)} </span><span class="info-value">${usd(st.target_turbo)}</span><span class="info-label"> turbo (top) / </span><span class="info-value">${usd(st.target_muted)}</span><span class="info-label"> muted (mid)</span></div>` : '';
+  document.getElementById('idea-status').innerHTML = `
+    <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
+    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${usd(st.price)}</span></div>
+    <div class="info-item"><span class="info-label">Channel position </span><span class="info-value" style="color:${zc}">${(st.pos * 100).toFixed(0)}% &middot; ${st.zone_label.toUpperCase()}</span></div>
+    <div class="info-item"><span class="info-label">Floor </span><span class="info-value">${usd(st.floor)}</span> <span style="color:${st.vs_floor >= 0 ? '#00c853' : '#ff1744'}">${st.vs_floor >= 0 ? '+' : ''}${(st.vs_floor * 100).toFixed(0)}%</span></div>
+    <div class="info-item"><span class="info-label">Mid </span><span class="info-value">${usd(st.mid)}</span></div>
+    <div class="info-item"><span class="info-label">Top </span><span class="info-value">${usd(st.top)}</span></div>${target}
+    <div class="info-item"><span class="info-label">week of ${st.date}</span></div>`;
+
+  const toTop = Math.exp(IDEA.width), toMid = Math.exp(IDEA.width / 2), band = Math.exp(IDEA.band);
+  const scaled = k => IDEA.floor.map(v => v == null ? null : +(v * k).toFixed(1));
+  const mid = scaled(toMid), top = scaled(toTop);
+  const look = {
+    turbo: {fill: 'rgba(255,183,77,0.13)', border: 'rgba(255,183,77,0.45)', text: '#ffcc80', type: 'solid'},
+    muted: {fill: 'rgba(149,152,161,0.15)', border: 'rgba(149,152,161,0.45)', text: '#b8bcc8', type: 'solid'},
+    projection: {fill: 'rgba(255,183,77,0.06)', border: 'rgba(255,183,77,0.75)', text: '#ffcc80', type: 'dashed'}
+  };
+  const areas = IDEA.cycles.map(c => {
+    const s = look[c.kind] || look.muted;
+    return [{name: c.name, xAxis: c.x0, yAxis: c.lo,
+             itemStyle: {color: s.fill, borderColor: s.border, borderWidth: 1, borderType: s.type},
+             label: {position: 'top', color: s.text, fontWeight: 700, fontSize: 13}},
+            {xAxis: c.x1, yAxis: c.hi}];
+  });
+  const ticks = [2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000];
+  // shaded bands: an invisible base line plus a stacked slice that carries the fill
+  const base = {type: 'line', showSymbol: false, silent: true, lineStyle: {opacity: 0}};
+  const slice = Object.assign({areaStyle: {color: 'rgba(239,83,80,0.24)'}}, base);
+  const edge = {type: 'line', showSymbol: false, silent: true, lineStyle: {color: '#d8d8e0', width: 1.2, type: 'dashed'}};
+
+  ideaChart.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    tooltip: {
+      trigger: 'axis', axisPointer: {type: 'cross'},
+      backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
+      formatter: params => {
+        const i = params[0].dataIndex, c = IDEA.candles[i], f = IDEA.floor[i];
+        const bar = c && c[0] !== '-';
+        let out = 'week of ' + params[0].axisValue;
+        if (bar) out += '<br>O ' + usd(c[0]) + '  H ' + usd(c[3]) + '  L ' + usd(c[2]) + '  C ' + usd(c[1]);
+        if (f != null) out += '<br>Floor ' + usd(f) + '  Mid ' + usd(mid[i]) + '  Top ' + usd(top[i]);
+        if (bar && f != null) out += '<br>Channel position ' + (Math.log(c[1] / f) / IDEA.width * 100).toFixed(0) + '%';
+        return out;
+      }
+    },
+    grid: [{left: 16, right: 84, top: 30, bottom: 64}],
+    xAxis: [{type: 'category', data: IDEA.weeks, boundaryGap: true,
+             axisLabel: {color: '#888', formatter: v => v.slice(0, 7)}, axisLine: {lineStyle: {color: '#333'}}}],
+    yAxis: [{type: 'log', min: 1500, max: 1300000, position: 'right',
+             axisTick: {customValues: ticks}, axisLabel: {color: '#888', formatter: v => fmt(v), customValues: ticks},
+             splitLine: {lineStyle: {color: '#1a1a2e'}}}],
+    dataZoom: [
+      {type: 'inside', xAxisIndex: [0]},
+      {type: 'slider', xAxisIndex: [0], bottom: 12, height: 22, borderColor: '#333',
+       textStyle: {color: '#888'}, fillerColor: 'rgba(74,158,255,0.12)'}
+    ],
+    series: [
+      Object.assign({name: 'floor band base', stack: 'floorBand', data: IDEA.floor}, base),
+      Object.assign({name: 'floor band', stack: 'floorBand', data: scaled(band - 1)}, slice),
+      Object.assign({name: 'top band base', stack: 'topBand', data: scaled(toTop / band)}, base),
+      Object.assign({name: 'top band', stack: 'topBand', data: scaled(toTop - toTop / band)}, slice),
+      Object.assign({name: 'Channel floor', data: IDEA.floor}, edge),
+      Object.assign({name: 'Channel top', data: top}, edge),
+      {name: 'Channel mid', type: 'line', data: mid, showSymbol: false, silent: true,
+       lineStyle: {color: '#ef5350', width: 1, type: 'dashed'}},
+      {name: 'BTC weekly', type: 'candlestick', data: IDEA.candles,
+       itemStyle: {color: '#26a69a', color0: '#ef5350', borderColor: '#26a69a', borderColor0: '#ef5350'},
+       markArea: {silent: true, data: areas},
+       markLine: {silent: true, symbol: 'none', lineStyle: {color: '#4a9eff', type: 'dotted'},
+                  label: {formatter: usd(st.price), color: '#4a9eff', position: 'end'}, data: [{yAxis: st.price}]}}
+    ]
+  }, true);
+}
+function renderPlanIdea(IDEA) {
   const st = IDEA.status;
   const kindColor = {buy: '#00e676', hold: '#ffb74d', sell: '#ff5252', out: '#9598a1'};
   const zc = kindColor[st.zone_kind] || '#9598a1';
@@ -451,7 +639,6 @@ function renderIdea() {
     <div class="info-item"><span class="info-label">200W MA </span><span class="info-value">${fmt(st.ma200)}</span> <span style="color:${maColor}">${st.vs_ma200 >= 0 ? '+' : ''}${(st.vs_ma200 * 100).toFixed(0)}%</span></div>
     <div class="info-item"><span class="info-label">week of ${st.date}</span></div>`;
 
-  if (!ideaChart) ideaChart = echarts.init(document.getElementById('idea-chart'), null, {renderer: 'canvas'});
   const fill = {buy: 'rgba(0,200,83,0.16)', hold: 'rgba(255,183,77,0.13)', sell: 'rgba(255,82,82,0.16)'};
   const fillOld = {buy: 'rgba(0,200,83,0.09)', hold: 'rgba(255,183,77,0.07)', sell: 'rgba(255,82,82,0.09)'};
   const areas = [];
@@ -539,7 +726,6 @@ function renderIdea() {
        lineStyle: {color: '#c8c8c8', width: 1.2, type: 'dashed'}}
     ]
   }, true);
-  ideaChart.resize();
 }
 window.addEventListener('resize', () => { if (ideaChart && showingIdeas) ideaChart.resize(); });
 """
@@ -549,7 +735,7 @@ def to_js_data(series, start):
     s = series.loc[start:].dropna()
     return [[int(d.timestamp() * 1000), round(float(v), 6)] for d, v in zip(s.index, s.values)]
 
-def build_html(all_results, pl_info=None, idea=None):
+def build_html(all_results, pl_info=None, ideas=None):
     # BTC power-law cycle section (chart PNG + stats from btc_powerlaw_chart.py)
     if pl_info:
         dev = pl_info['deviation']
@@ -702,7 +888,7 @@ def build_html(all_results, pl_info=None, idea=None):
   .info-value.orange {{ color: #ff9100; }}
   .info-value.yellow {{ color: #ffd600; }}
   #chart {{ width: 100%; height: calc(100vh - 100px); min-height: 600px; }}
-  #idea-chart {{ width: 100%; height: calc(100vh - 150px); min-height: 620px; }}
+  #idea-chart {{ width: 100%; height: calc(100vh - 195px); min-height: 620px; }}
   #overview {{ display: none; padding: 8px 24px; }}
   #overview table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
   #overview th {{ text-align: left; padding: 10px 12px; color: #666; border-bottom: 1px solid #222; font-weight: 600; }}
@@ -732,9 +918,10 @@ def build_html(all_results, pl_info=None, idea=None):
 <div id="overview"></div>
 <div id="cycle" style="display:none; padding: 8px 24px;">{cycle_section}</div>
 <div id="ideas" style="display:none;">
+  <div class="range-btns" id="idea-nav" style="padding:6px 24px 0;"></div>
   <div class="info-bar" id="idea-status"></div>
   <div id="idea-chart"></div>
-  <div style="font-size:11px;color:#555;text-align:center;padding:2px 24px 6px;">Fixed plan zones ({idea['source'] if idea else ''}) &mdash; weekly candles, 200W MA, weekly RSI and status refresh daily &mdash; an idea, not a validated signal</div>
+  <div id="idea-note" style="font-size:11px;color:#555;text-align:center;padding:2px 24px 6px;"></div>
 </div>
 <div class="info-bar" id="info-bar"></div>
 <div id="chart"></div>
@@ -744,7 +931,7 @@ def build_html(all_results, pl_info=None, idea=None):
 const DATA = {json.dumps(assets_data)};
 const ASSETS = {json.dumps(list(assets_data.keys()))};
 const HAS_CYCLE = {json.dumps(pl_info is not None)};
-const IDEA = {json.dumps(idea)};
+const IDEAS = {json.dumps([i for i in (ideas or []) if i])};
 let currentAsset = ASSETS[0];
 const chart = echarts.init(document.getElementById('chart'), null, {{renderer: 'canvas'}});
 
@@ -859,7 +1046,7 @@ function buildTabs() {{
     el.appendChild(cyTab);
   }}
   // Trading ideas tab
-  if (IDEA) {{
+  if (IDEAS.length) {{
     const idTab = document.createElement('div');
     idTab.className = 'tab' + (showingIdeas ? ' active' : '');
     idTab.textContent = 'IDEAS';
@@ -1146,16 +1333,23 @@ if __name__ == '__main__':
         with open(pl_path) as f:
             pl_info = json.load(f)
         print(f"  BTC power-law cycle: fair ${pl_info['fair_value']:,} ({pl_info['deviation']:+.0%})")
-    idea = None
+    ideas = []
+    btc_close = all_results['BTC']['prices'] if 'BTC' in all_results else None
     try:
-        btc_close = all_results['BTC']['prices'] if 'BTC' in all_results else None
-        idea = build_idea_cycle_plan(btc_close)
-        if idea:
-            st = idea['status']
-            print(f"  Idea '{idea['title']}': ${st['price']:,.0f} in zone '{st['zone_label']}' | RSI {st['rsi']} | 200W MA ${st['ma200']:,.0f}")
+        btc_weekly = fetch_btc_weekly_ohlc(btc_close)
     except Exception as e:
-        print(f"  idea build failed ({e}) — IDEAS tab omitted")
-    html = build_html(all_results, pl_info, idea)
+        btc_weekly = None
+        print(f"  idea: weekly candles failed ({e})")
+    for builder in (build_idea_cycle_plan, build_idea_log_channel):
+        try:
+            idea = builder(btc_close, wk=btc_weekly)
+            if idea:
+                ideas.append(idea)
+                st = idea['status']
+                print(f"  Idea '{idea['title']}': ${st['price']:,.0f} | {st['zone_label']}")
+        except Exception as e:
+            print(f"  idea build failed ({builder.__name__}: {e}) — idea omitted")
+    html = build_html(all_results, pl_info, ideas)
     out = os.path.join(DIR, "eqm_dashboard.html")
     with open(out, 'w') as f:
         f.write(html)
