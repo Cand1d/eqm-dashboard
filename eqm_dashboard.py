@@ -509,6 +509,228 @@ def build_idea_log_channel(close_fallback=None, cfg=IDEA_LOG_CHANNEL, wk=None):
             'status': status}
 
 
+# Idea 3: BTC halving cycles. A four-year wave anchored on the first halving (2012-11-28): it peaks on
+# Nov 28 of 2012/16/20/24/28, bottoms on Nov 28 of 2014/18/22/26 and crosses zero on Nov 28 of the odd
+# years, which splits every cycle into four one-year phases. Phases, pivot dots and projected dots are
+# fixed (transcribed from a shared chart, 2026-11-20); weekly candles, the current phase, the
+# bottom-window dot and the status refresh daily.
+
+IDEA_HALVING_CYCLES = {
+    'title': 'BTC Halving Cycles',
+    'source': 'transcribed from a shared chart, 2026-11-20',
+    'display_start': '2010-10-04',
+    'display_end': '2030-06-03',
+    'anchor': '2012-11-28',   # first halving = a wave peak
+    # the four one-year phases, in order from a wave peak
+    'phases': [
+        {'kind': 'red',    'name': 'bull market & new peak'},      # peak -> zero
+        {'kind': 'orange', 'name': 'bear market'},                 # zero -> trough
+        {'kind': 'green',  'name': 'accumulation'},                # trough -> zero
+        {'kind': 'blue',   'name': 'fair value & preparation'},    # zero -> peak
+    ],
+    # where the chart expects this cycle's bottom; its green dot sits on the lowest weekly low inside
+    'bottom_window': {'start': '2026-11-01', 'end': '2027-01-31', 'label': 'November 2026 – January 2027'},
+    # dates are read off the chart to about a week, so each dot sits on the weekly high/low nearest to it
+    'snap_days': 14,
+    # (date, colour, pale, label). Green and orange dots mark lows, the other colours highs.
+    'dots': [
+        ('2010-12-19', 'green',  False, None),
+        ('2011-02-12', 'yellow', True,  None),
+        ('2011-06-08', 'yellow', False, None),
+        ('2012-01-08', 'purple', True,  None),
+        ('2012-08-17', 'purple', False, None),
+        ('2012-12-21', 'blue',   True,  None),
+        ('2013-04-10', 'blue',   False, None),
+        ('2013-09-05', 'red',    True,  None),
+        ('2013-11-30', 'red',    False, None),
+
+        ('2014-02-19', 'orange', True,  None),
+        ('2014-09-25', 'orange', False, None),
+        ('2015-01-14', 'green',  False, 'January 2015'),
+        ('2015-03-19', 'yellow', True,  None),
+        ('2015-07-02', 'yellow', False, None),
+        ('2015-12-31', 'purple', True,  None),
+        ('2016-06-09', 'purple', False, None),
+        ('2016-12-21', 'blue',   True,  None),
+        ('2017-06-08', 'blue',   False, None),
+        ('2017-08-23', 'red',    True,  None),
+        ('2017-12-17', 'red',    False, None),
+
+        ('2018-01-31', 'orange', True,  None),
+        ('2018-09-06', 'orange', False, None),
+        ('2018-12-15', 'green',  False, 'December 2018'),
+        ('2019-02-25', 'yellow', True,  None),
+        ('2019-06-16', 'yellow', False, None),
+        ('2020-02-08', 'purple', True,  None),
+        ('2020-08-16', 'purple', False, None),
+        ('2020-12-28', 'blue',   True,  None),
+        ('2021-04-08', 'blue',   False, None),
+        ('2021-09-05', 'red',    True,  None),
+        ('2021-11-10', 'red',    False, None),
+
+        ('2022-01-21', 'orange', True,  None),
+        ('2022-09-15', 'orange', False, None),
+        ('2022-11-21', 'green',  False, 'November 2022'),
+        ('2023-02-12', 'yellow', True,  None),
+        ('2023-06-28', 'yellow', False, None),
+        ('2023-12-27', 'purple', True,  None),
+        ('2024-05-29', 'purple', False, None),
+        ('2025-01-09', 'blue',   True,  None),
+        ('2025-07-03', 'blue',   False, None),
+        ('2025-08-21', 'red',    True,  None),
+        ('2025-10-06', 'red',    False, None),
+
+        ('2026-02-04', 'orange', True,  None),
+        ('2026-07-01', 'orange', False, None),
+    ],
+    # (date, colour, pale, price level as drawn). The timing is the idea; the levels are schematic.
+    'projected': [
+        ('2027-03-02', 'yellow', True,  93000),
+        ('2027-06-22', 'yellow', False, 82000),
+        ('2028-01-30', 'purple', True,  97000),
+        ('2028-06-12', 'purple', False, 117000),
+        ('2028-12-21', 'blue',   True,  130000),
+        ('2029-05-30', 'blue',   False, 166000),
+        ('2029-08-21', 'red',    True,  171000),
+        ('2029-11-05', 'red',    False, 186000),
+    ],
+}
+
+
+def build_idea_halving_cycles(close_fallback=None, cfg=IDEA_HALVING_CYCLES, wk=None):
+    if wk is None:
+        wk = fetch_btc_weekly_ohlc(close_fallback)
+    if wk is None or len(wk) < 220:
+        return None
+    # the chart starts in 2010: close-only weekly candles for the years before real OHLC begins
+    if close_fallback is not None:
+        early = close_fallback.astype(float)
+        early = early[early.index < wk.index[0]]
+        if len(early) > 7:
+            ew = early.resample('W-SUN').agg(['first', 'max', 'min', 'last']).dropna()
+            ew.columns = ['Open', 'High', 'Low', 'Close']
+            ew.index = ew.index - pd.Timedelta(days=6)
+            wk = pd.concat([ew[ew.index < wk.index[0]], wk])
+
+    view = wk.loc[pd.Timestamp(cfg['display_start']):]
+    future = pd.date_range(view.index[-1] + pd.Timedelta(days=7), pd.Timestamp(cfg['display_end']), freq='7D')
+    all_weeks = view.index.append(future)
+    labels = [d.strftime('%Y-%m-%d') for d in all_weeks]
+
+    def week_idx(date):
+        i = int(np.searchsorted(all_weeks.values, np.datetime64(pd.Timestamp(date)), side='right')) - 1
+        return min(max(i, 0), len(labels) - 1)
+
+    def snap(date):
+        return labels[week_idx(date)]
+
+    def px(v):
+        return round(float(v), 1 if v >= 100 else 4)
+
+    anchor, phases = pd.Timestamp(cfg['anchor']), cfg['phases']
+    period = len(phases)
+
+    def anniversary(k):
+        return anchor + pd.DateOffset(years=k)
+
+    def cycle_at(date):   # (whole years since the anchor, fraction of the running year)
+        date = pd.Timestamp(date)
+        k = date.year - anchor.year - (1 if (date.month, date.day) < (anchor.month, anchor.day) else 0)
+        a0, a1 = anniversary(k), anniversary(k + 1)
+        return k, (date - a0) / (a1 - a0)
+
+    def wave_at(date):
+        k, frac = cycle_at(date)
+        return float(np.cos(2 * np.pi * ((k % period) + frac) / period))
+
+    wave = [round(wave_at(d), 4) for d in all_weeks]
+    candles = [[px(r.Open), px(r.Close), px(r.Low), px(r.High)] for r in view.itertuples()] \
+        + [['-', '-', '-', '-']] * len(future)
+
+    # one band per phase year (neighbours share the boundary week: mark areas run between week centres),
+    # and the Nov 28 turning points of the wave
+    k_first, k_last = cycle_at(all_weeks[0])[0], cycle_at(all_weeks[-1])[0]
+    bands, anchors = [], []
+    turn = [('peak', 1), ('down', 0), ('trough', -1), ('up', 0)]
+    for k in range(k_first, k_last + 1):
+        i0 = week_idx(max(anniversary(k), all_weeks[0]))
+        i1 = week_idx(anniversary(k + 1)) if anniversary(k + 1) <= all_weeks[-1] else len(labels) - 1
+        if i1 > i0:
+            bands.append({'kind': phases[k % period]['kind'], 'name': phases[k % period]['name'],
+                          'x0': labels[i0], 'x1': labels[i1]})
+        a = anniversary(k)
+        if all_weeks[0] + pd.Timedelta(weeks=26) <= a <= all_weeks[-1]:
+            kind, y = turn[k % period]
+            anchors.append({'x': snap(a), 'y': y, 'type': kind, 'label': a.strftime('%b %d, %Y')})
+
+    half = pd.Timedelta(days=cfg['snap_days'])
+    dots = []
+    for date, color, pale, label in cfg['dots']:
+        d = pd.Timestamp(date)
+        near = view.loc[d - half:d + half]
+        if not len(near):
+            continue
+        side = 'low' if color in ('green', 'orange') else 'high'
+        w = near['Low'].idxmin() if side == 'low' else near['High'].idxmax()
+        if color == 'green':
+            desc = 'cycle bottom'
+        elif color == 'red' and not pale:
+            desc = 'cycle top'
+        else:
+            desc = f"{'pale ' if pale else ''}{color} dot, local {side}"
+        dots.append({'x': w.strftime('%Y-%m-%d'), 'price': px(view.loc[w, 'Low' if side == 'low' else 'High']),
+                     'wave': round(wave_at(w), 4), 'color': color, 'pale': pale, 'side': side, 'label': label,
+                     'desc': desc, 'projected': False, 'float': True})
+
+    today = pd.Timestamp.now(tz='UTC').tz_localize(None).normalize()
+    bw = cfg['bottom_window']
+    w0, w1 = pd.Timestamp(bw['start']), pd.Timestamp(bw['end'])
+    state = 'ahead' if today < w0 else ('open' if today <= w1 else 'closed')
+    in_window = view.loc[w0:w1]
+    cand = in_window if len(in_window) else view.iloc[-1:]
+    bw_week, bw_low = cand['Low'].idxmin(), float(cand['Low'].min())
+    dots.append({'x': bw_week.strftime('%Y-%m-%d'), 'price': px(bw_low), 'wave': round(wave_at(bw_week), 4),
+                 'color': 'green', 'pale': False, 'side': 'low',
+                 'label': bw['label'] + {'ahead': ' (soon)', 'open': ' (now)', 'closed': ''}[state],
+                 'desc': 'cycle bottom window' + ('' if state == 'closed' else ', low so far'),
+                 'projected': state != 'closed', 'float': True})
+    for date, color, pale, level in cfg['projected']:
+        what = 'cycle top' if color == 'red' and not pale else f"{'pale ' if pale else ''}{color} dot"
+        dots.append({'x': snap(date), 'price': level, 'wave': round(wave_at(date), 4), 'color': color, 'pale': pale,
+                     'side': 'high', 'label': None, 'desc': f'projected {what} (timing; level schematic)',
+                     'projected': True, 'float': False})
+
+    price = float(view['Close'].iloc[-1])
+    k, _ = cycle_at(today)
+    a0, a1 = anniversary(k), anniversary(k + 1)
+    phase, nxt = phases[k % period], phases[(k + 1) % period]
+    status = {
+        'price': round(price, 0), 'date': str(view.index[-1].date()),
+        'zone_kind': phase['kind'], 'zone_label': phase['name'],
+        'phase_day': (today - a0).days + 1, 'phase_len': (a1 - a0).days,
+        'next_kind': nxt['kind'], 'next_label': nxt['name'], 'next_start': str(a1.date()), 'next_in': (a1 - today).days,
+        'window_label': f"{w0:%b %Y} – {w1:%b %Y}", 'window_state': state, 'window_in': max((w0 - today).days, 0),
+        'window_low': round(bw_low, 0), 'window_low_week': bw_week.strftime('%Y-%m-%d'),
+    }
+    tops = [d for d in dots if d['desc'] == 'cycle top']
+    if tops:
+        status.update({'top': round(tops[-1]['price'], 0), 'top_week': tops[-1]['x'],
+                       'from_top': round(price / tops[-1]['price'] - 1, 4)})
+    proj_top = next((p for p in cfg['projected'] if p[1] == 'red' and not p[2]), None)
+    if proj_top:
+        status['proj_top'] = pd.Timestamp(proj_top[0]).strftime('%b %Y')
+
+    swatch = {'green': '#00e676', 'blue': '#4a9eff', 'red': '#ff5252', 'orange': '#ffb74d'}
+    legend = ' '.join(f"<span style=\"color:{swatch[p['kind']]}\">&#9632;</span> {p['name']}"
+                      for p in (phases[2], phases[3], phases[0], phases[1]))
+    note = (f"Four-year wave anchored on the first halving (Nov 28, 2012) &mdash; {legend} &mdash; phases and "
+            f"dots fixed ({cfg['source']}), projected price levels schematic &mdash; weekly candles, phase and "
+            "bottom-window dot refresh daily &mdash; an idea, not a validated signal")
+    return {'kind': 'halving', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'weeks': labels,
+            'candles': candles, 'wave': wave, 'bands': bands, 'anchors': anchors, 'dots': dots,
+            'window': {'x0': snap(w0), 'x1': snap(w1)}, 'status': status}
+
+
 IDEA_JS = r"""
 let ideaChart = null;
 let showingIdeas = false;
@@ -540,8 +762,132 @@ function renderIdea() {
   });
   document.getElementById('idea-note').innerHTML = idea.note;
   if (!ideaChart) ideaChart = echarts.init(document.getElementById('idea-chart'), null, {renderer: 'canvas'});
-  if (idea.kind === 'channel') renderChannelIdea(idea); else renderPlanIdea(idea);
+  if (idea.kind === 'channel') renderChannelIdea(idea);
+  else if (idea.kind === 'halving') renderHalvingIdea(idea);
+  else renderPlanIdea(idea);
   ideaChart.resize();
+}
+function renderHalvingIdea(IDEA) {
+  const st = IDEA.status;
+  const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M'
+    : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K'
+    : '$' + (+v).toFixed(v >= 10 ? 0 : 2);
+  const phaseColor = {red: '#ff5252', orange: '#ffb74d', green: '#00e676', blue: '#4a9eff'};
+  const phaseFill = {red: 'rgba(255,82,82,0.10)', orange: 'rgba(255,152,0,0.10)',
+                     green: 'rgba(0,200,83,0.10)', blue: 'rgba(74,158,255,0.10)'};
+  const dotColor = {green: '#4caf50', yellow: '#fbc02d', purple: '#ab47bc', blue: '#2979ff', red: '#ec407a', orange: '#f57c00'};
+  const dotPale = {green: '#b9e3bb', yellow: '#f5e6a8', purple: '#dcc0e8', blue: '#bccdfb', red: '#f8c1ca', orange: '#fbd3a8'};
+
+  const windowText = {ahead: 'opens in ' + st.window_in + 'd', open: 'open', closed: 'closed'}[st.window_state]
+    + (st.window_state === 'ahead' ? '' : ', low ' + usd(st.window_low));
+  const fromTop = st.top ? `
+    <div class="info-item"><span class="info-label">Cycle top </span><span class="info-value">${usd(st.top)}</span> <span style="color:${st.from_top >= 0 ? '#00c853' : '#ff1744'}">${st.from_top >= 0 ? '+' : ''}${(st.from_top * 100).toFixed(0)}%</span></div>` : '';
+  const projTop = st.proj_top ? `
+    <div class="info-item"><span class="info-label">Projected top </span><span class="info-value">${st.proj_top}</span></div>` : '';
+  document.getElementById('idea-status').innerHTML = `
+    <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
+    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${usd(st.price)}</span></div>
+    <div class="info-item"><span class="info-label">Phase </span><span class="info-value" style="color:${phaseColor[st.zone_kind]}">${st.zone_label.toUpperCase()}</span><span class="info-label"> day ${st.phase_day}/${st.phase_len}</span></div>
+    <div class="info-item"><span class="info-label">Next </span><span class="info-value" style="color:${phaseColor[st.next_kind]}">${st.next_label.toUpperCase()}</span><span class="info-label"> in ${st.next_in}d</span></div>
+    <div class="info-item"><span class="info-label">Bottom window </span><span class="info-value">${st.window_label}</span><span class="info-label"> ${windowText}</span></div>${fromTop}${projTop}
+    <div class="info-item"><span class="info-label">week of ${st.date}</span></div>`;
+
+  const bandAreas = IDEA.bands.map(b => [{xAxis: b.x0, itemStyle: {color: phaseFill[b.kind]}}, {xAxis: b.x1}]);
+  const windowArea = [{xAxis: IDEA.window.x0,
+                       itemStyle: {color: 'rgba(0,230,118,0.05)', borderColor: '#00e676', borderWidth: 1, borderType: 'dashed'}},
+                      {xAxis: IDEA.window.x1}];
+  // dashed verticals where the wave falls through zero: the Nov 28 the cycle tops cluster around
+  const topLines = IDEA.anchors.filter(a => a.type === 'down').map(a => (
+    {xAxis: a.x, lineStyle: {color: '#8a93a6', type: 'dashed', width: 1}, label: {show: false}}));
+  const dotItem = (d, y, offset) => ({
+    value: [d.x, y], symbolOffset: [0, offset],
+    itemStyle: d.pale ? {color: dotPale[d.color], borderColor: dotColor[d.color], borderWidth: 1.5}
+                      : {color: dotColor[d.color], borderColor: 'rgba(0,0,0,0.4)', borderWidth: 0.5}
+  });
+  const priceDots = IDEA.dots.map(d => Object.assign(
+    dotItem(d, d.price, d.float ? (d.side === 'high' ? -11 : 11) : 0),
+    d.label ? {label: {show: true, formatter: d.label, position: 'bottom', distance: 5,
+                       color: '#9be3bf', fontSize: 11, fontWeight: 700}} : {}));
+  const waveDots = IDEA.dots.map(d => dotItem(d, d.wave, 0));
+  const anchorLabels = IDEA.anchors.map(a => {
+    const turn = a.type === 'peak' || a.type === 'trough';
+    return {coord: [a.x, a.y], symbol: 'circle', symbolSize: 1, itemStyle: {color: 'rgba(0,0,0,0)'},
+            label: {show: true, formatter: turn ? a.label : a.label.replace(',', ''),
+                    position: a.type === 'peak' ? 'top' : 'bottom', distance: turn ? 9 : 7,
+                    offset: [a.type === 'down' ? -34 : a.type === 'up' ? 34 : 0, 0],
+                    color: turn ? '#e0e0e0' : '#888', fontSize: turn ? 11 : 9, fontWeight: turn ? 700 : 400}};
+  });
+  const ticks = [];
+  for (let e = -1; e <= 6; e++) [1, 2, 5].forEach(m => ticks.push(+(m * Math.pow(10, e)).toPrecision(1)));
+  const dotsAt = {};
+  IDEA.dots.forEach(d => (dotsAt[d.x] = dotsAt[d.x] || []).push(d));
+  const weekIdx = new Map(IDEA.weeks.map((w, i) => [w, i]));
+  const firstShown = ideaChart.getWidth() < 700 ? Math.max(0, IDEA.weeks.findIndex(w => w >= '2021-11-01')) : 0;
+  const shown = {startValue: firstShown, endValue: IDEA.weeks.length - 1};
+
+  ideaChart.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    axisPointer: {link: [{xAxisIndex: 'all'}]},
+    tooltip: {
+      trigger: 'axis', axisPointer: {type: 'cross'},
+      backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
+      formatter: params => {
+        const w = params[0].axisValue, c = IDEA.candles[weekIdx.get(w)];
+        let out = 'week of ' + w;
+        if (c && c[0] !== '-') out += '<br>O ' + usd(c[0]) + '  H ' + usd(c[3]) + '  L ' + usd(c[2]) + '  C ' + usd(c[1]);
+        const b = IDEA.bands.slice().reverse().find(x => w >= x.x0);
+        if (b) out += '<br><span style="color:' + phaseColor[b.kind] + '">&#9632;</span> ' + b.name;
+        (dotsAt[w] || []).forEach(d => {
+          out += '<br><span style="color:' + dotColor[d.color] + '">&#9679;</span> ' + d.desc
+            + (d.float ? ' ' + usd(d.price) : '');
+        });
+        return out;
+      }
+    },
+    grid: [
+      {left: 16, right: 84, top: 14, height: '60%'},
+      {left: 16, right: 84, top: '68%', bottom: 64}
+    ],
+    xAxis: [
+      {type: 'category', data: IDEA.weeks, gridIndex: 0, boundaryGap: true, axisLabel: {show: false},
+       axisTick: {show: false}, axisLine: {lineStyle: {color: '#333'}}},
+      {type: 'category', data: IDEA.weeks, gridIndex: 1, boundaryGap: true,
+       axisLabel: {color: '#888', formatter: v => v.slice(0, 7)}, axisLine: {lineStyle: {color: '#333'}}}
+    ],
+    yAxis: [
+      {type: 'log', gridIndex: 0, position: 'right',   // the range follows the zoomed window
+       min: v => v.min > 0 ? v.min * 0.5 : 0.1, max: v => v.max > 0 ? v.max * 2 : 1e6,
+       axisTick: {customValues: ticks},
+       axisLabel: {color: '#888', customValues: ticks, hideOverlap: true,
+                   formatter: v => '$' + (v >= 1e6 ? v / 1e6 + 'M' : v >= 1e3 ? v / 1e3 + 'K' : v)},
+       axisPointer: {label: {formatter: p => usd(p.value)}},
+       splitLine: {lineStyle: {color: '#1a1a2e'}}},
+      {type: 'value', gridIndex: 1, min: -1.75, max: 1.75, show: false, axisPointer: {label: {show: false}}}
+    ],
+    dataZoom: [
+      Object.assign({type: 'inside', xAxisIndex: [0, 1]}, shown),
+      Object.assign({type: 'slider', xAxisIndex: [0, 1], bottom: 12, height: 22, borderColor: '#333',
+                     textStyle: {color: '#888'}, fillerColor: 'rgba(74,158,255,0.12)'}, shown)
+    ],
+    series: [
+      {name: 'BTC weekly', type: 'candlestick', xAxisIndex: 0, yAxisIndex: 0, data: IDEA.candles,
+       itemStyle: {color: '#26a69a', color0: '#ef5350', borderColor: '#26a69a', borderColor0: '#ef5350'},
+       markArea: {silent: true, label: {show: false}, data: bandAreas.concat([windowArea])},
+       markLine: {silent: true, symbol: 'none', data: topLines.concat([
+         {yAxis: st.price, lineStyle: {color: '#4a9eff', type: 'dotted'},
+          label: {formatter: usd(st.price), color: '#4a9eff', position: 'end',
+                  backgroundColor: '#0a0a0f', padding: [3, 2]}}])}},
+      {name: 'Cycle dots', type: 'scatter', xAxisIndex: 0, yAxisIndex: 0, data: priceDots, symbolSize: 11, z: 5},
+      {name: 'Cycle wave', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: IDEA.wave, showSymbol: false,
+       lineStyle: {color: '#26a69a', width: 1.6},
+       markArea: {silent: true, label: {show: false}, data: bandAreas},
+       markLine: {silent: true, symbol: 'none', data: topLines.concat([
+         {yAxis: 0, lineStyle: {color: '#ef5350', type: 'solid', width: 1.5}, label: {show: false}}])},
+       markPoint: {silent: true, data: anchorLabels}},
+      {name: 'Wave dots', type: 'scatter', xAxisIndex: 1, yAxisIndex: 1, data: waveDots, symbolSize: 11, z: 5}
+    ]
+  }, true);
 }
 function renderChannelIdea(IDEA) {
   const st = IDEA.status;
@@ -1340,7 +1686,7 @@ if __name__ == '__main__':
     except Exception as e:
         btc_weekly = None
         print(f"  idea: weekly candles failed ({e})")
-    for builder in (build_idea_cycle_plan, build_idea_log_channel):
+    for builder in (build_idea_cycle_plan, build_idea_log_channel, build_idea_halving_cycles):
         try:
             idea = builder(btc_close, wk=btc_weekly)
             if idea:
