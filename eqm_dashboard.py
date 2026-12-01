@@ -753,12 +753,17 @@ IDEA_BCI = {
     # an input still counts for a week this many days after its last print (the Fed posts the TIPS curve weekly)
     'max_lag_days': {'real2y': 21, 'dxy': 4, 'hy': 5},
     'tight': 72, 'loose': 50,
-    'peaks': [   # tightness peak in one window, the BTC daily-close low in another
-        {'peak': ('2018-10-01', '2019-01-31'), 'low': ('2018-11-01', '2019-01-31'), 'low_text': 'Bitcoin low {low}'},
-        {'peak': ('2022-08-01', '2022-11-30'), 'low': ('2022-11-01', '2022-11-30'), 'low_text': 'low {low} in {low_month}'},
+    # BTC cycle extremes, each the lowest or highest daily close inside its window. The chart reads the
+    # tightness in the week of each one (no hindsight on the index side) and how far it had gone in the
+    # 13 weeks before.
+    'events': [
+        ('low', '2014-10-01', '2015-09-30'), ('top', '2017-11-01', '2018-01-31'),
+        ('low', '2018-11-01', '2019-01-31'), ('low', '2020-03-01', '2020-03-31'),
+        ('top', '2021-10-01', '2021-12-31'), ('low', '2022-11-01', '2022-12-31'),
+        ('top', '2025-09-01', '2025-12-31'),
     ],
-    'tops': ['2021-11-08', '2025-10-06'],   # BTC cycle tops (daily close)
-    'tops_label_at': '2024-12-27',          # right end of the tops note, at tightness 31 (clear of the curve)
+    'lookback_weeks': 13,
+    'low_so_far_after_weeks': 8,   # after the last top, the lowest close since is marked as the low so far
 }
 
 
@@ -845,25 +850,29 @@ def build_idea_bci(close_fallback=None, cfg=IDEA_BCI, wk=None, inputs=None, toda
         i = int(np.searchsorted(weeks.values, np.datetime64(pd.Timestamp(date)), side='left'))
         return min(i, len(weeks) - 1)
 
-    def usd(v):
-        return f"${v / 1e3:.1f}k" if v < 1e5 else f"${v / 1e3:.0f}k"
+    def event(kind, closes, provisional=False):
+        d = closes.idxmin() if kind == 'low' else closes.idxmax()
+        if not weeks[0] <= d <= weeks[-1] + pd.Timedelta(days=6):
+            return None
+        i = week_of(d)
+        prior = view.iloc[max(0, i - cfg['lookback_weeks']):i + 1]
+        j = prior.idxmax() if kind == 'low' else prior.idxmin()
+        return {'kind': kind, 'x': labels[i], 'date': str(d.date()), 'price': round(float(closes.loc[d]), 0),
+                't': round(float(view.iloc[i]), 1), 'ext': round(float(prior.loc[j]), 1),
+                'ext_weeks': int(i - weeks.get_loc(j)), 'provisional': provisional}
 
-    peaks = []
-    for p in cfg['peaks']:
-        seg = view.loc[p['peak'][0]:p['peak'][1]]
-        lows = btc_daily.loc[p['low'][0]:p['low'][1]]
-        if not len(seg) or not len(lows):
-            continue
-        w = seg.idxmax()
-        low_text = p['low_text'].format(low=usd(float(lows.min())), low_month=lows.idxmin().strftime('%b'))
-        peaks.append({'x': w.strftime('%Y-%m-%d'), 'y': round(float(seg.max()), 1),
-                      'text': f"{w:%b %Y}: {seg.max():.0f}%\n{low_text}"})
-    tops = []
-    for d in cfg['tops']:
-        if weeks[0] <= pd.Timestamp(d) <= weeks[-1]:
-            i = week_of(d)
-            tops.append({'x': labels[i], 'y': round(float(view.iloc[i]), 1), 'year': pd.Timestamp(d).year,
-                         'btc': round(float(btc_daily.loc[:d].iloc[-1]), 0) if len(btc_daily.loc[:d]) else None})
+    events = []
+    for kind, a, z in cfg['events']:
+        closes = btc_daily.loc[a:z]
+        e = event(kind, closes) if len(closes) else None
+        if e:
+            events.append(e)
+    if events and events[-1]['kind'] == 'top':
+        after = btc_daily.loc[pd.Timestamp(events[-1]['date']) + pd.Timedelta(days=1):]
+        if len(after) and after.index[-1] - after.index[0] >= pd.Timedelta(weeks=cfg['low_so_far_after_weeks']):
+            e = event('low', after, provisional=True)
+            if e:
+                events.append(e)
 
     def zone_of(v):
         if v >= cfg['tight']:
@@ -892,18 +901,24 @@ def build_idea_bci(close_fallback=None, cfg=IDEA_BCI, wk=None, inputs=None, toda
     if not len(live) or live.index.max() < now:
         status['stale'] = True   # live inputs missing: the stored composite carries the series
 
+    def span(kind):
+        v = [e['t'] for e in events if e['kind'] == kind and not e['provisional']]
+        return f"{len(v)} {kind}s read {min(v):.0f}&ndash;{max(v):.0f}%" if v else ''
+    read = ', '.join(s for s in (span('low'), span('top')) if s)
     note = ("Real 2y yield (Fed GSW), dollar (DXY) and HY spreads (ICE BofA OAS), equal weights, each scaled by its "
             "26-week swings in 2010-13; tightness = % of the trailing 3-year range, 100 = tightest &mdash; "
-            "<span style=\"color:#ffd54f\">yellow band &ge; 72 = tight, buy-back zone</span>; below the dashed 50 = "
-            f"loose, a trend break is a sell &mdash; {cfg['source']}, matches it at correlation 0.996 &mdash; "
-            "refreshes daily &mdash; an idea, not a validated signal")
+            "<span style=\"color:#ffd54f\">yellow &ge; 72 = tight, buy-back zone</span>; "
+            "<span style=\"color:#ff8a65\">below the dashed 50 = loose</span>, a trend break is a sell &mdash; "
+            "lower panel BTC (log), shaded by zone; dashed verticals at the BTC "
+            "<span style=\"color:#ffd54f\">lows</span> and <span style=\"color:#ff8a65\">tops</span>, "
+            f"labelled with that week's tightness ({read}) &mdash; "
+            f"{cfg['source']}, matches it at correlation 0.996 &mdash; refreshes daily &mdash; an idea, not a validated signal")
     return {'kind': 'bci', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'weeks': labels,
             't': arr(view, 1), 'btc': arr(btc_fri, 0),
             'real2y': arr(levels['real2y'], 2) if 'real2y' in levels.columns else [None] * len(weeks),
             'dxy': arr(levels['dxy'], 2) if 'dxy' in levels.columns else [None] * len(weeks),
             'hy': arr(levels['hy'], 2) if 'hy' in levels.columns else [None] * len(weeks),
-            'peaks': peaks, 'tops': tops, 'tops_label_at': labels[week_of(cfg['tops_label_at'])],
-            'tight': cfg['tight'], 'loose': cfg['loose'], 'status': status}
+            'events': events, 'tight': cfg['tight'], 'loose': cfg['loose'], 'status': status}
 
 
 IDEA_JS = r"""
@@ -966,32 +981,64 @@ function renderBciIdea(IDEA) {
   const narrow = ideaChart.getWidth() < 700;
   const firstShown = narrow ? Math.max(0, IDEA.weeks.findIndex(w => w >= '2020-01-01')) : 0;
   const shown = {startValue: firstShown, endValue: n - 1};
-  const noteLabel = {color: '#f2f2f2', fontSize: narrow ? 11 : 14, fontWeight: 700, lineHeight: narrow ? 15 : 20,
-                     fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'};
-  const peakNotes = IDEA.peaks.map(p => ({
-    coord: [p.x, p.y], symbol: 'circle', symbolSize: 7, itemStyle: {color: '#fff', borderColor: '#0a0a0f', borderWidth: 1},
-    label: Object.assign({show: true, formatter: p.text, position: 'left', distance: 14, offset: [0, 46], align: 'right'}, noteLabel)
+  const font = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+  const LOW = '#ffd54f', TOP = '#ff8a65';
+  const evColor = e => e.kind === 'low' ? LOW : TOP;
+  const mon = x => new Date(x + 'T00:00:00Z').toLocaleString('en', {month: 'short', timeZone: 'UTC'}) + " '" + x.slice(2, 4);
+  const events = IDEA.events || [], done = events.filter(e => !e.provisional);
+  const evAt = {};
+  events.forEach(e => (evAt[e.x] = evAt[e.x] || []).push(e));
+
+  // runs of tight and of loose weeks, shaded behind BTC in the lower panel
+  const runs = test => {
+    const out = [];
+    let s = null;
+    IDEA.t.forEach((v, i) => {
+      const on = v != null && test(v);
+      if (on && s === null) s = i;
+      if (!on && s !== null) { out.push([s, i]); s = null; }
+    });
+    if (s !== null) out.push([s, n - 1]);
+    return out;
+  };
+  const shade = (test, color) => runs(test).map(([a, b]) => [{xAxis: IDEA.weeks[a], itemStyle: {color: color}}, {xAxis: IDEA.weeks[b]}]);
+  // one dashed vertical per BTC low or top, through both panels
+  const vline = e => ({xAxis: e.x, lineStyle: {color: evColor(e), type: [4, 4], width: 1, opacity: 0.65}});
+  // column heads above the tightness panel: the tightness in the week of the low or top, the month, and where
+  // it had already been in the 13 weeks before when that was further out (a peak before a low, a trough before a top)
+  const lead = e => e.ext_weeks > 0 && Math.abs(e.ext - e.t) >= 3;
+  const heads = done.map(e => ({
+    coord: [e.x, 100], symbol: 'circle', symbolSize: 1, itemStyle: {color: 'rgba(0,0,0,0)'},
+    label: {show: true, position: 'top', distance: 5, fontFamily: font,
+            formatter: '{v|' + e.t.toFixed(0) + '%}' + (narrow ? '' : '\n{d|' + (e.kind === 'low' ? 'low ' : 'top ') + mon(e.x) + '}'
+              + '\n{p|' + (lead(e) ? e.ext.toFixed(0) + '% ' + e.ext_weeks + 'w before' : ' ') + '}'),   // same height for every head
+            rich: {v: {color: evColor(e), fontSize: narrow ? 11 : 15, fontWeight: 800, align: 'center', lineHeight: narrow ? 13 : 18, fontFamily: font},
+                   d: {color: '#9aa1b2', fontSize: 11, align: 'center', lineHeight: 14, fontFamily: font},
+                   p: {color: '#6f7688', fontSize: 10, align: 'center', lineHeight: 13, fontFamily: font}}}
   }));
-  const topDots = IDEA.tops.map(t => ({coord: [t.x, t.y], symbol: 'circle', symbolSize: 8,
-                                       itemStyle: {color: '#ff7043', borderColor: '#0a0a0f', borderWidth: 1}, label: {show: false}}));
-  const topsText = IDEA.tops.length ? IDEA.tops.map(t => t.year).join(' and ') + ' tops: '
-    + IDEA.tops.map(t => t.y.toFixed(0) + '%').join(' and ') + ',\nnear the loosest' : '';
-  const topsNote = topsText ? [{coord: [IDEA.tops_label_at, 31], symbol: 'circle', symbolSize: 1, itemStyle: {color: 'rgba(0,0,0,0)'},
-                                label: Object.assign({show: true, formatter: topsText, position: 'left', align: 'right'}, noteLabel)}] : [];
-  const lastTop = IDEA.tops[IDEA.tops.length - 1];
-  const topLeader = lastTop ? [[{coord: [IDEA.tops_label_at, 26], symbol: 'none'}, {coord: [lastTop.x, lastTop.y + 2], symbol: 'none'}]] : [];
+  const tDots = done.map(e => ({coord: [e.x, e.t], symbol: 'circle', symbolSize: 8,
+                                itemStyle: {color: evColor(e), borderColor: '#0a0a0f', borderWidth: 1.5}, label: {show: false}}));
+  const priceMarks = events.map(e => ({
+    coord: [e.x, e.price], symbol: 'triangle', symbolSize: 10, symbolRotate: e.kind === 'low' ? 0 : 180,
+    symbolOffset: [0, e.kind === 'low' ? 8 : -8],
+    itemStyle: e.provisional ? {color: 'rgba(0,0,0,0)', borderColor: LOW, borderWidth: 1.5} : {color: evColor(e)},
+    label: {show: true, position: e.kind === 'low' ? 'bottom' : 'top', distance: 3, fontFamily: font,
+            align: e.provisional ? 'right' : 'center', offset: [e.provisional ? 8 : 0, 0],
+            color: evColor(e), fontSize: narrow ? 10 : 12, fontWeight: 700,
+            formatter: (e.provisional ? 'low so far ' : '') + usd(e.price)}
+  }));
   const endBadge = {coord: [last, st.t], symbol: 'circle', symbolSize: 10,
                     itemStyle: {color: '#2b3245', borderColor: '#fff', borderWidth: 1.5},
                     label: {show: true, formatter: st.t.toFixed(0) + '%', position: 'right', distance: 6,
                             color: '#fff', backgroundColor: '#ff6e4a', borderRadius: 9, padding: [6, 9],
                             fontSize: narrow ? 13 : 17, fontWeight: 800}};
   const yTicks = [0, 25, 50, IDEA.tight, 100];
+  const axisName = {color: '#7d8597', fontSize: 11, fontFamily: font};
 
   ideaChart.setOption({
     backgroundColor: 'transparent',
     animation: false,
-    legend: {top: 0, right: 84, itemWidth: 16, itemHeight: 2, textStyle: {color: '#888', fontSize: 11},
-             data: ['Tightness', 'BTC (right, log)']},
+    axisPointer: {link: [{xAxisIndex: 'all'}]},
     tooltip: {
       trigger: 'axis', axisPointer: {type: 'line', lineStyle: {color: '#555'}},
       backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
@@ -1006,43 +1053,60 @@ function renderBciIdea(IDEA) {
         if (IDEA.hy[i] != null) parts.push('HY OAS ' + IDEA.hy[i].toFixed(2) + '%');
         if (parts.length) out += '<br>' + parts.join(' &middot; ');
         if (IDEA.btc[i] != null) out += '<br>BTC ' + usd(IDEA.btc[i]);
+        (evAt[IDEA.weeks[i]] || []).forEach(e => {
+          out += '<br><span style="color:' + evColor(e) + '">' + (e.kind === 'low' ? '&#9650;' : '&#9660;') + ' BTC '
+            + (e.provisional ? 'low so far' : e.kind) + ' ' + usd(e.price) + ' on ' + e.date + '</span>';
+          if (lead(e))
+            out += '<br>tightness ' + (e.kind === 'low' ? 'peaked' : 'bottomed') + ' at ' + e.ext.toFixed(0) + '% '
+              + e.ext_weeks + 'w before';
+        });
         return out;
       }
     },
-    grid: [{left: 44, right: 84, top: 30, bottom: 64}],
-    xAxis: [{type: 'category', data: IDEA.weeks, boundaryGap: false,
-             axisLabel: {color: '#888', formatter: v => v.slice(0, 7)}, axisLine: {lineStyle: {color: '#8a93a6'}}}],
+    grid: [{left: 44, right: 84, top: narrow ? 30 : 64, height: '49%'},
+           {left: 44, right: 84, top: '62%', bottom: 64}],
+    xAxis: [
+      {type: 'category', data: IDEA.weeks, gridIndex: 0, boundaryGap: false,
+       axisLabel: {show: false}, axisTick: {show: false}, axisLine: {lineStyle: {color: '#3a4152'}}},
+      {type: 'category', data: IDEA.weeks, gridIndex: 1, boundaryGap: false,
+       axisLabel: {color: '#888', formatter: v => v.slice(0, 7)}, axisLine: {lineStyle: {color: '#8a93a6'}}}
+    ],
     yAxis: [
-      {type: 'value', min: 0, max: 100, position: 'left',
+      {type: 'value', gridIndex: 0, min: 0, max: 100, position: 'left',
+       name: narrow ? '' : 'tightness %', nameLocation: 'end', nameGap: 12, nameTextStyle: axisName,
        axisTick: {show: false}, axisLine: {show: false},
        axisLabel: {color: '#888', fontSize: 12, customValues: yTicks},
        splitLine: {show: false}},
-      {type: 'log', position: 'right', min: v => v.min * 0.7, max: v => v.max * 1.4,
+      {type: 'log', gridIndex: 1, position: 'right', min: v => v.min * 0.3, max: v => v.max * 1.9,
+       name: 'BTC, log', nameLocation: 'end', nameGap: 8, nameTextStyle: axisName,
        axisTick: {show: false},
-       axisLabel: {color: '#5d6475', customValues: [100, 1e3, 1e4, 1e5, 1e6],
+       axisLabel: {color: '#7d8597', customValues: [100, 1e3, 1e4, 1e5, 1e6],
                    formatter: v => v >= 1e6 ? '$1M' : v >= 1e3 ? '$' + v / 1e3 + 'K' : '$' + v},
        axisLine: {show: false}, splitLine: {show: false}}
     ],
     dataZoom: [
-      Object.assign({type: 'inside', xAxisIndex: [0]}, shown),
-      Object.assign({type: 'slider', xAxisIndex: [0], bottom: 12, height: 22, borderColor: '#333',
+      Object.assign({type: 'inside', xAxisIndex: [0, 1]}, shown),
+      Object.assign({type: 'slider', xAxisIndex: [0, 1], bottom: 12, height: 22, borderColor: '#333',
                      textStyle: {color: '#888'}, fillerColor: 'rgba(74,158,255,0.12)'}, shown)
     ],
     series: [
-      {name: 'BTC (right, log)', type: 'line', yAxisIndex: 1, data: IDEA.btc, showSymbol: false, silent: true,
-       lineStyle: {color: 'rgba(247,147,26,0.42)', width: 1.1}, itemStyle: {color: 'rgba(247,147,26,0.7)'}, z: 1},
-      {name: 'Tightness', type: 'line', yAxisIndex: 0, data: IDEA.t, showSymbol: false, z: 3,
+      {name: 'Tightness', type: 'line', xAxisIndex: 0, yAxisIndex: 0, data: IDEA.t, showSymbol: false, z: 3,
        lineStyle: {color: '#fff', width: 2.2}, itemStyle: {color: '#fff'},
        markArea: {silent: true, label: {show: false}, data: [
          [{yAxis: IDEA.tight, itemStyle: {color: 'rgba(255,213,79,0.085)'}}, {yAxis: 100}],
-         [{yAxis: 0, itemStyle: {color: 'rgba(255,255,255,0.03)'}}, {yAxis: IDEA.loose}]]},
+         [{yAxis: 0, itemStyle: {color: 'rgba(255,138,101,0.045)'}}, {yAxis: IDEA.loose}]]},
        markLine: {silent: true, symbol: 'none', label: {show: false}, data: [
          {yAxis: IDEA.tight, lineStyle: {color: '#ffd54f', type: 'solid', width: 1.6}},
          {yAxis: IDEA.loose, lineStyle: {color: '#c8ccd6', type: [6, 5], width: 1.4}},
          {yAxis: 100, lineStyle: {color: '#3a4152', type: 'dotted', width: 1}},
-         {yAxis: 25, lineStyle: {color: '#3a4152', type: 'dotted', width: 1}}].concat(
-         topLeader.map(seg => [Object.assign({lineStyle: {color: '#c8ccd6', type: 'solid', width: 1}}, seg[0]), seg[1]]))},
-       markPoint: {silent: true, data: peakNotes.concat(topDots, topsNote, [endBadge])}}
+         {yAxis: 25, lineStyle: {color: '#3a4152', type: 'dotted', width: 1}}].concat(done.map(vline))},
+       markPoint: {silent: true, data: heads.concat(tDots, [endBadge])}},
+      {name: 'BTC', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: IDEA.btc, showSymbol: false, z: 2,
+       lineStyle: {color: '#f7931a', width: 1.5}, itemStyle: {color: '#f7931a'},
+       markArea: {silent: true, label: {show: false},
+                  data: shade(v => v >= IDEA.tight, 'rgba(255,213,79,0.15)').concat(shade(v => v < IDEA.loose, 'rgba(255,110,74,0.08)'))},
+       markLine: {silent: true, symbol: 'none', label: {show: false}, data: done.map(vline)},
+       markPoint: {silent: true, data: priceMarks}}
     ]
   }, true);
 }
