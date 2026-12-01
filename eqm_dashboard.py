@@ -876,9 +876,9 @@ def build_idea_bci(close_fallback=None, cfg=IDEA_BCI, wk=None, inputs=None, toda
 
     def zone_of(v):
         if v >= cfg['tight']:
-            return 'tight', 'tight · buy-back zone'
+            return 'tight', 'buy zone · tight'
         if v < cfg['loose']:
-            return 'loose', 'loose · trend break = sell'
+            return 'loose', 'sell zone · loose, sell a trend break'
         return 'neutral', 'neutral'
 
     now, t_now = weeks[-1], float(view.iloc[-1])
@@ -907,10 +907,10 @@ def build_idea_bci(close_fallback=None, cfg=IDEA_BCI, wk=None, inputs=None, toda
     read = ', '.join(s for s in (span('low'), span('top')) if s)
     note = ("Real 2y yield (Fed GSW), dollar (DXY) and HY spreads (ICE BofA OAS), equal weights, each scaled by its "
             "26-week swings in 2010-13; tightness = % of the trailing 3-year range, 100 = tightest &mdash; "
-            "<span style=\"color:#ffd54f\">yellow &ge; 72 = tight, buy-back zone</span>; "
-            "<span style=\"color:#ff8a65\">below the dashed 50 = loose</span>, a trend break is a sell &mdash; "
-            "lower panel BTC (log), shaded by zone; dashed verticals at the BTC "
-            "<span style=\"color:#ffd54f\">lows</span> and <span style=\"color:#ff8a65\">tops</span>, "
+            "<span style=\"color:#00e676\">green &ge; 72 = tight, buy zone</span>; "
+            "<span style=\"color:#ff5252\">red below the dashed 50 = loose, sell zone</span>: a trend break there is a sell &mdash; "
+            "lower panel BTC (log), shaded by the same zones; dashed verticals at the BTC "
+            "<span style=\"color:#00e676\">lows</span> and <span style=\"color:#ff5252\">tops</span>, "
             f"labelled with that week's tightness ({read}) &mdash; "
             f"{cfg['source']}, matches it at correlation 0.996 &mdash; refreshes daily &mdash; an idea, not a validated signal")
     return {'kind': 'bci', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'weeks': labels,
@@ -962,14 +962,16 @@ function renderBciIdea(IDEA) {
   const st = IDEA.status;
   const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M'
     : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K' : '$' + (+v).toFixed(0);
-  const zoneColor = {tight: '#ffd54f', neutral: '#e0e0e0', loose: '#ff5252'};
+  const BUY = '#00e676', SELL = '#ff5252';   // buy zone (tight) and sell zone (loose), in both panels
+  const zoneColor = {tight: BUY, neutral: '#e0e0e0', loose: SELL};
+  const zoneName = {tight: 'buy zone', neutral: 'neutral', loose: 'sell zone'};
   const sign = v => (v >= 0 ? '+' : '') + v;
   const chg = (v, unit) => v == null ? '' : ` <span class="info-label">${sign(v.toFixed(2))}${unit} 26w</span>`;
   const comp = (name, k, fmtv, unit) => st[k] == null ? '' : `
     <div class="info-item"><span class="info-label">${name} </span><span class="info-value">${fmtv(st[k])}</span>${chg(st[k + '_chg26'], unit)}</div>`;
   const stale = st.stale ? `
     <div class="info-item"><span class="info-value" style="color:#ff9100">live inputs incomplete: stored series</span></div>` : '';
-  const chg4 = st.chg_4w == null ? '' : ` <span style="color:${st.chg_4w >= 0 ? '#ffd54f' : '#4a9eff'}">${sign(st.chg_4w.toFixed(0))} pts 4w</span>`;
+  const chg4 = st.chg_4w == null ? '' : ` <span style="color:${st.chg_4w >= 0 ? BUY : '#4a9eff'}">${sign(st.chg_4w.toFixed(0))} pts 4w</span>`;
   document.getElementById('idea-status').innerHTML = `
     <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
     <div class="info-item"><span class="info-label">Tightness </span><span class="info-value" style="color:${zoneColor[st.zone_kind]}">${st.t.toFixed(0)}% &middot; ${st.zone_label.toUpperCase()}</span>${chg4}</div>
@@ -982,7 +984,7 @@ function renderBciIdea(IDEA) {
   const firstShown = narrow ? Math.max(0, IDEA.weeks.findIndex(w => w >= '2020-01-01')) : 0;
   const shown = {startValue: firstShown, endValue: n - 1};
   const font = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  const LOW = '#ffd54f', TOP = '#ff8a65';
+  const LOW = BUY, TOP = SELL;
   const evColor = e => e.kind === 'low' ? LOW : TOP;
   const mon = x => new Date(x + 'T00:00:00Z').toLocaleString('en', {month: 'short', timeZone: 'UTC'}) + " '" + x.slice(2, 4);
   const events = IDEA.events || [], done = events.filter(e => !e.provisional);
@@ -1030,9 +1032,12 @@ function renderBciIdea(IDEA) {
   const endBadge = {coord: [last, st.t], symbol: 'circle', symbolSize: 10,
                     itemStyle: {color: '#2b3245', borderColor: '#fff', borderWidth: 1.5},
                     label: {show: true, formatter: st.t.toFixed(0) + '%', position: 'right', distance: 6,
-                            color: '#fff', backgroundColor: '#ff6e4a', borderRadius: 9, padding: [6, 9],
+                            color: st.zone_kind === 'tight' ? '#0a0a0f' : '#fff',
+                            backgroundColor: st.zone_kind === 'neutral' ? '#5d6475' : zoneColor[st.zone_kind], borderRadius: 9, padding: [6, 9],
                             fontSize: narrow ? 13 : 17, fontWeight: 800}};
-  const yTicks = [0, 25, 50, IDEA.tight, 100];
+  // BUY and SELL written on the left axis, inside their bands
+  const buyAt = (IDEA.tight + 100) / 2, sellAt = (25 + IDEA.loose) / 2;
+  const yTicks = [0, 25, sellAt, IDEA.loose, IDEA.tight, buyAt, 100];
   const axisName = {color: '#7d8597', fontSize: 11, fontFamily: font};
 
   ideaChart.setOption({
@@ -1046,7 +1051,8 @@ function renderBciIdea(IDEA) {
         const i = params[0].dataIndex, t = IDEA.t[i];
         const z = t >= IDEA.tight ? 'tight' : t < IDEA.loose ? 'loose' : 'neutral';
         let out = 'week to ' + IDEA.weeks[i];
-        if (t != null) out += '<br>Tightness <b style="color:' + zoneColor[z] + '">' + t.toFixed(0) + '%</b> ' + z;
+        if (t != null) out += '<br>Tightness <b style="color:' + zoneColor[z] + '">' + t.toFixed(0) + '%</b> '
+          + '<span style="color:' + zoneColor[z] + '">' + zoneName[z] + '</span>' + (z === 'loose' ? ', sell a trend break' : '');
         const parts = [];
         if (IDEA.real2y[i] != null) parts.push('Real 2y ' + IDEA.real2y[i].toFixed(2) + '%');
         if (IDEA.dxy[i] != null) parts.push('DXY ' + IDEA.dxy[i].toFixed(1));
@@ -1075,7 +1081,10 @@ function renderBciIdea(IDEA) {
       {type: 'value', gridIndex: 0, min: 0, max: 100, position: 'left',
        name: narrow ? '' : 'tightness %', nameLocation: 'end', nameGap: 12, nameTextStyle: axisName,
        axisTick: {show: false}, axisLine: {show: false},
-       axisLabel: {color: '#888', fontSize: 12, customValues: yTicks},
+       axisLabel: {color: '#888', fontSize: 12, customValues: yTicks,
+                   formatter: v => v === buyAt ? '{b|BUY}' : v === sellAt ? '{s|SELL}' : String(v),
+                   rich: {b: {color: BUY, fontSize: 12, fontWeight: 800, fontFamily: font},
+                          s: {color: SELL, fontSize: 12, fontWeight: 800, fontFamily: font}}},
        splitLine: {show: false}},
       {type: 'log', gridIndex: 1, position: 'right', min: v => v.min * 0.3, max: v => v.max * 1.9,
        name: 'BTC, log', nameLocation: 'end', nameGap: 8, nameTextStyle: axisName,
@@ -1093,18 +1102,18 @@ function renderBciIdea(IDEA) {
       {name: 'Tightness', type: 'line', xAxisIndex: 0, yAxisIndex: 0, data: IDEA.t, showSymbol: false, z: 3,
        lineStyle: {color: '#fff', width: 2.2}, itemStyle: {color: '#fff'},
        markArea: {silent: true, label: {show: false}, data: [
-         [{yAxis: IDEA.tight, itemStyle: {color: 'rgba(255,213,79,0.085)'}}, {yAxis: 100}],
-         [{yAxis: 0, itemStyle: {color: 'rgba(255,138,101,0.045)'}}, {yAxis: IDEA.loose}]]},
+         [{yAxis: IDEA.tight, itemStyle: {color: 'rgba(0,230,118,0.09)'}}, {yAxis: 100}],
+         [{yAxis: 0, itemStyle: {color: 'rgba(255,82,82,0.075)'}}, {yAxis: IDEA.loose}]]},
        markLine: {silent: true, symbol: 'none', label: {show: false}, data: [
-         {yAxis: IDEA.tight, lineStyle: {color: '#ffd54f', type: 'solid', width: 1.6}},
-         {yAxis: IDEA.loose, lineStyle: {color: '#c8ccd6', type: [6, 5], width: 1.4}},
+         {yAxis: IDEA.tight, lineStyle: {color: BUY, type: 'solid', width: 1.6}},
+         {yAxis: IDEA.loose, lineStyle: {color: SELL, type: [6, 5], width: 1.4}},
          {yAxis: 100, lineStyle: {color: '#3a4152', type: 'dotted', width: 1}},
          {yAxis: 25, lineStyle: {color: '#3a4152', type: 'dotted', width: 1}}].concat(done.map(vline))},
        markPoint: {silent: true, data: heads.concat(tDots, [endBadge])}},
       {name: 'BTC', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: IDEA.btc, showSymbol: false, z: 2,
        lineStyle: {color: '#f7931a', width: 1.5}, itemStyle: {color: '#f7931a'},
        markArea: {silent: true, label: {show: false},
-                  data: shade(v => v >= IDEA.tight, 'rgba(255,213,79,0.15)').concat(shade(v => v < IDEA.loose, 'rgba(255,110,74,0.08)'))},
+                  data: shade(v => v >= IDEA.tight, 'rgba(0,230,118,0.14)').concat(shade(v => v < IDEA.loose, 'rgba(255,82,82,0.10)'))},
        markLine: {silent: true, symbol: 'none', label: {show: false}, data: done.map(vline)},
        markPoint: {silent: true, data: priceMarks}}
     ]
