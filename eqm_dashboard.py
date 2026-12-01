@@ -742,6 +742,10 @@ def build_idea_halving_cycles(close_fallback=None, cfg=IDEA_HALVING_CYCLES, wk=N
 # archived FRED copies of the HY history that agree exactly with each other (2000-2021) and with FRED's own
 # window (2023-2026). Live data takes over wherever all three inputs reach. Against the shared chart,
 # digitized weekly 2014-2026: correlation 0.996, mean absolute gap 2 points.
+# Tested in backtests/BT0113 and BT0114 (2026-12-01): the 72 'buy-back' line did no better than 50-72; the lead is on
+# the loose side. Buys below 50 did badly over the next 6-12 months, worst with BTC also under its 20-week average.
+# Pausing a weekly DCA there and buying once it cleared added only a few % of BTC. So the chart reads as a
+# 'when not to add' gauge, and the evidence box recomputes those numbers on every build.
 
 IDEA_BCI = {
     'title': 'BTC Conditions Tightness',
@@ -753,6 +757,7 @@ IDEA_BCI = {
     # an input still counts for a week this many days after its last print (the Fed posts the TIPS curve weekly)
     'max_lag_days': {'real2y': 21, 'dxy': 4, 'hy': 5},
     'tight': 72, 'loose': 50,
+    'trend_weeks': 20,   # trend break = BTC Friday close under its 20-week average
     # BTC cycle extremes, each the lowest or highest daily close inside its window. The chart reads the
     # tightness in the week of each one (no hindsight on the index side) and how far it had gone in the
     # 13 weeks before.
@@ -874,21 +879,32 @@ def build_idea_bci(close_fallback=None, cfg=IDEA_BCI, wk=None, inputs=None, toda
             if e:
                 events.append(e)
 
-    def zone_of(v):
-        if v >= cfg['tight']:
-            return 'tight', 'buy zone · tight'
-        if v < cfg['loose']:
-            return 'loose', 'sell zone · loose, sell a trend break'
-        return 'neutral', 'neutral'
+    # trend: BTC Friday close against its 20-week average of Friday closes
+    fri = pd.date_range(weeks[0] - pd.Timedelta(weeks=cfg['trend_weeks'] + 4), weeks[-1], freq='W-FRI')
+    if len(btc_daily):
+        bf = btc_daily.reindex(btc_daily.index.union(fri)).ffill().reindex(fri)
+        sma = bf.rolling(cfg['trend_weeks']).mean().reindex(weeks)
+    else:
+        sma = pd.Series(np.nan, index=weeks)
+    below = (btc_fri < sma) & sma.notna()
+    loose = view < cfg['loose']
 
+    def zone_of(v, brk):
+        if v < cfg['loose']:
+            return ('worst', 'no add · loose + trend break') if brk else ('noadd', 'no add · loose')
+        return 'ok', 'buy ok · tight' if v >= cfg['tight'] else 'buy ok'
+
+    kinds = [zone_of(v, b)[0] for v, b in zip(view.values, below.values)]
     now, t_now = weeks[-1], float(view.iloc[-1])
-    kind, label = zone_of(t_now)
-    run = view[[zone_of(v)[0] != kind for v in view]]
+    kind, label = zone_of(t_now, bool(below.iloc[-1]))
+    run = view[[k != kind for k in kinds]]
     since = view.index[view.index > run.index[-1]][0] if len(run) else weeks[0]
     status = {'t': round(t_now, 1), 'date': str(now.date()), 'zone_kind': kind, 'zone_label': label,
               'since': str(since.date()), 'weeks_in_zone': int((weeks >= since).sum()),
               'chg_4w': round(t_now - float(view.iloc[-5]), 1) if len(view) > 4 else None,
-              'price': round(float(btc_daily.iloc[-1]), 0) if len(btc_daily) else None}
+              'price': round(float(btc_daily.iloc[-1]), 0) if len(btc_daily) else None,
+              'sma20': round(float(sma.iloc[-1]), 0) if pd.notna(sma.iloc[-1]) else None,
+              'below': bool(below.iloc[-1])}
     for k in keys:
         if k in levels.columns and len(levels[k].loc[:now].dropna()):
             s = levels[k].loc[:now].dropna()
@@ -901,24 +917,60 @@ def build_idea_bci(close_fallback=None, cfg=IDEA_BCI, wk=None, inputs=None, toda
     if not len(live) or live.index.max() < now:
         status['stale'] = True   # live inputs missing: the stored composite carries the series
 
+    # evidence (BT0113/BT0114 on live data): signal at week w, buy at the close of w+1 because the real 2y prints
+    # late; mean BTC log return over the next 13/26/52 weeks, by zone. And a weekly DCA that parks its cash in
+    # loose weeks and spends it all in the next week that is not: BTC gained against buying every week, with the
+    # 95th percentile of the same pause shifted to random dates (rotated by 52 weeks or more).
+    evidence = None
+    if len(btc_daily) and btc_fri.notna().all():
+        lp = np.log(btc_fri)
+        rows = {}
+        for g, m in (('ok', ~loose), ('noadd', loose), ('worst', loose & below)):
+            row = {'share': round(float(m.mean()), 3)}
+            for h in (13, 26, 52):
+                f = lp.shift(-(1 + h)) - lp.shift(-1)
+                sel = f[m & f.notna()]
+                row[f'h{h}'] = round(float(sel.mean()), 3) if len(sel) else None
+            rows[g] = row
+        px = btc_fri.values
+
+        def dca_gain(avoid):
+            cash, btc = 0.0, 0.0
+            for price, skip in zip(px, avoid):
+                cash += 1.0
+                if not skip:
+                    btc += cash / price
+                    cash = 0.0
+            return (btc + cash / px[-1]) / (1.0 / px).sum() - 1
+
+        pause = loose.shift(1, fill_value=False).values.astype(bool)
+        rng = np.random.default_rng(114)
+        null = [dca_gain(np.roll(pause, k)) for k in rng.integers(52, len(pause) - 52, 500)]
+        evidence = {'rows': rows, 'dca_gain': round(dca_gain(pause), 4),
+                    'dca_null_q95': round(float(np.percentile(null, 95)), 4), 'from': labels[0][:4]}
+
     def span(kind):
         v = [e['t'] for e in events if e['kind'] == kind and not e['provisional']]
         return f"{len(v)} {kind}s read {min(v):.0f}&ndash;{max(v):.0f}%" if v else ''
     read = ', '.join(s for s in (span('low'), span('top')) if s)
     note = ("Real 2y yield (Fed GSW), dollar (DXY) and HY spreads (ICE BofA OAS), equal weights, each scaled by its "
-            "26-week swings in 2010-13; tightness = % of the trailing 3-year range, 100 = tightest &mdash; "
-            "<span style=\"color:#00e676\">green &ge; 72 = tight, buy zone</span>; "
-            "<span style=\"color:#ff5252\">red below the dashed 50 = loose, sell zone</span>: a trend break there is a sell &mdash; "
-            "lower panel BTC (log), shaded by the same zones; dashed verticals at the BTC "
-            "<span style=\"color:#00e676\">lows</span> and <span style=\"color:#ff5252\">tops</span>, "
-            f"labelled with that week's tightness ({read}) &mdash; "
-            f"{cfg['source']}, matches it at correlation 0.996 &mdash; refreshes daily &mdash; an idea, not a validated signal")
+            "26-week swings in 2010-13; tightness = % of the trailing 3-year range, 100 = tightest &mdash; read as a "
+            "<b>when-not-to-add</b> gauge: <span style=\"color:#ff5252\">below the dashed 50 (red) buys have done badly "
+            "over the next 6&ndash;12 months</span>, <span style=\"color:#ff1744\">worst with BTC also under its 20-week "
+            "average (dark red behind BTC)</span>; <span style=\"color:#00e676\">above 50 buying has been fine</span>, and "
+            "the shared chart's 72 buy-back line (dotted) did no better than 50&ndash;72. Pausing a weekly DCA in red and "
+            "buying once it clears has added only a few % of BTC (box): hold back extra size and leverage in red, don't "
+            "try to time the bottom &mdash; lower panel BTC (log); dashed verticals at the BTC "
+            "<span style=\"color:#00e676\">lows</span> and <span style=\"color:#ff5252\">tops</span>, labelled with that "
+            f"week's tightness ({read}) &mdash; {cfg['source']}, matches it at correlation 0.996; tests BT0113/BT0114 "
+            "&mdash; refreshes daily &mdash; an idea, not a validated signal")
     return {'kind': 'bci', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'weeks': labels,
-            't': arr(view, 1), 'btc': arr(btc_fri, 0),
+            't': arr(view, 1), 'btc': arr(btc_fri, 0), 'below': [int(b) for b in below.values],
             'real2y': arr(levels['real2y'], 2) if 'real2y' in levels.columns else [None] * len(weeks),
             'dxy': arr(levels['dxy'], 2) if 'dxy' in levels.columns else [None] * len(weeks),
             'hy': arr(levels['hy'], 2) if 'hy' in levels.columns else [None] * len(weeks),
-            'events': events, 'tight': cfg['tight'], 'loose': cfg['loose'], 'status': status}
+            'events': events, 'tight': cfg['tight'], 'loose': cfg['loose'], 'status': status,
+            'evidence': evidence}
 
 
 IDEA_JS = r"""
@@ -959,51 +1011,59 @@ function renderIdea() {
   ideaChart.resize();
 }
 function renderBciIdea(IDEA) {
-  const st = IDEA.status;
+  const st = IDEA.status, ev = IDEA.evidence;
   const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M'
     : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K' : '$' + (+v).toFixed(0);
-  const BUY = '#00e676', SELL = '#ff5252';   // buy zone (tight) and sell zone (loose), in both panels
-  const zoneColor = {tight: BUY, neutral: '#e0e0e0', loose: SELL};
-  const zoneName = {tight: 'buy zone', neutral: 'neutral', loose: 'sell zone'};
+  // read as a when-not-to-add gauge (BT0113/BT0114): above 50 buying has been fine; below 50 do not add,
+  // below 50 with BTC under its 20-week average has been the worst time to buy
+  const OK = '#00e676', NOADD = '#ff5252', WORST = '#ff1744';
+  const zoneColor = {ok: OK, noadd: NOADD, worst: WORST};
+  const zoneName = {ok: 'buy ok', noadd: 'no add: loose', worst: 'no add: loose + trend break, worst time to buy'};
+  const zoneAt = i => IDEA.t[i] == null ? null : IDEA.t[i] >= IDEA.loose ? 'ok' : IDEA.below[i] ? 'worst' : 'noadd';
   const sign = v => (v >= 0 ? '+' : '') + v;
+  const pct = v => v == null ? '–' : (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(0) + '%';
   const chg = (v, unit) => v == null ? '' : ` <span class="info-label">${sign(v.toFixed(2))}${unit} 26w</span>`;
   const comp = (name, k, fmtv, unit) => st[k] == null ? '' : `
     <div class="info-item"><span class="info-label">${name} </span><span class="info-value">${fmtv(st[k])}</span>${chg(st[k + '_chg26'], unit)}</div>`;
   const stale = st.stale ? `
     <div class="info-item"><span class="info-value" style="color:#ff9100">live inputs incomplete: stored series</span></div>` : '';
-  const chg4 = st.chg_4w == null ? '' : ` <span style="color:${st.chg_4w >= 0 ? BUY : '#4a9eff'}">${sign(st.chg_4w.toFixed(0))} pts 4w</span>`;
+  const chg4 = st.chg_4w == null ? '' : ` <span class="info-label">${sign(st.chg_4w.toFixed(0))} pts 4w</span>`;
+  const trend = st.sma20 == null ? '' : ` <span class="info-label">${st.below ? 'under' : 'over'} 20w avg ${usd(st.sma20)}</span>`;
+  const n = IDEA.weeks.length, last = IDEA.weeks[n - 1];
+  const narrow = ideaChart.getWidth() < 900;
+  const evLine = !narrow || !ev ? '' : `
+    <div class="info-item"><span class="info-label">Bought, BTC 26w later: </span><span class="info-value" style="color:${OK}">&ge;50 ${pct(ev.rows.ok.h26)}</span> <span class="info-value" style="color:${NOADD}">&lt;50 ${pct(ev.rows.noadd.h26)}</span> <span class="info-value" style="color:${WORST}">&lt;50 + trend break ${pct(ev.rows.worst.h26)}</span><span class="info-label"> &middot; DCA paused in red ${pct(ev.dca_gain)} BTC</span></div>`;
   document.getElementById('idea-status').innerHTML = `
     <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
     <div class="info-item"><span class="info-label">Tightness </span><span class="info-value" style="color:${zoneColor[st.zone_kind]}">${st.t.toFixed(0)}% &middot; ${st.zone_label.toUpperCase()}</span>${chg4}</div>
-    <div class="info-item"><span class="info-label">In zone since </span><span class="info-value">${st.since}</span><span class="info-label"> (${st.weeks_in_zone}w)</span></div>${comp('Real 2y', 'real2y', v => v.toFixed(2) + '%', 'pp')}${comp('DXY', 'dxy', v => v.toFixed(1), '%')}${comp('HY OAS', 'hy', v => v.toFixed(2) + '%', 'pp')}
-    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${st.price ? usd(st.price) : '–'}</span></div>${stale}
+    <div class="info-item"><span class="info-label">In zone since </span><span class="info-value">${st.since}</span><span class="info-label"> (${st.weeks_in_zone}w)</span></div>
+    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${st.price ? usd(st.price) : '–'}</span>${trend}</div>${comp('Real 2y', 'real2y', v => v.toFixed(2) + '%', 'pp')}${comp('DXY', 'dxy', v => v.toFixed(1), '%')}${comp('HY OAS', 'hy', v => v.toFixed(2) + '%', 'pp')}${stale}${evLine}
     <div class="info-item"><span class="info-label">week to ${st.date}${st.real2y_asof && st.real2y_asof < st.date ? ' (real 2y as of ' + st.real2y_asof + ')' : ''}</span></div>`;
 
-  const n = IDEA.weeks.length, last = IDEA.weeks[n - 1];
-  const narrow = ideaChart.getWidth() < 700;
-  const firstShown = narrow ? Math.max(0, IDEA.weeks.findIndex(w => w >= '2020-01-01')) : 0;
+  const firstShown = ideaChart.getWidth() < 700 ? Math.max(0, IDEA.weeks.findIndex(w => w >= '2020-01-01')) : 0;
   const shown = {startValue: firstShown, endValue: n - 1};
+  const small = ideaChart.getWidth() < 700;
   const font = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  const LOW = BUY, TOP = SELL;
+  const LOW = OK, TOP = NOADD;
   const evColor = e => e.kind === 'low' ? LOW : TOP;
   const mon = x => new Date(x + 'T00:00:00Z').toLocaleString('en', {month: 'short', timeZone: 'UTC'}) + " '" + x.slice(2, 4);
   const events = IDEA.events || [], done = events.filter(e => !e.provisional);
   const evAt = {};
   events.forEach(e => (evAt[e.x] = evAt[e.x] || []).push(e));
 
-  // runs of tight and of loose weeks, shaded behind BTC in the lower panel
-  const runs = test => {
+  // runs of no-add weeks, shaded behind BTC in the lower panel (light red loose, dark red loose + trend break)
+  const runs = kind => {
     const out = [];
     let s = null;
-    IDEA.t.forEach((v, i) => {
-      const on = v != null && test(v);
+    for (let i = 0; i < n; i++) {
+      const on = zoneAt(i) === kind;
       if (on && s === null) s = i;
       if (!on && s !== null) { out.push([s, i]); s = null; }
-    });
+    }
     if (s !== null) out.push([s, n - 1]);
     return out;
   };
-  const shade = (test, color) => runs(test).map(([a, b]) => [{xAxis: IDEA.weeks[a], itemStyle: {color: color}}, {xAxis: IDEA.weeks[b]}]);
+  const shade = (kind, color) => runs(kind).map(([a, b]) => [{xAxis: IDEA.weeks[a], itemStyle: {color: color}}, {xAxis: IDEA.weeks[b]}]);
   // one dashed vertical per BTC low or top, through both panels
   const vline = e => ({xAxis: e.x, lineStyle: {color: evColor(e), type: [4, 4], width: 1, opacity: 0.65}});
   // column heads above the tightness panel: the tightness in the week of the low or top, the month, and where
@@ -1012,9 +1072,9 @@ function renderBciIdea(IDEA) {
   const heads = done.map(e => ({
     coord: [e.x, 100], symbol: 'circle', symbolSize: 1, itemStyle: {color: 'rgba(0,0,0,0)'},
     label: {show: true, position: 'top', distance: 5, fontFamily: font,
-            formatter: '{v|' + e.t.toFixed(0) + '%}' + (narrow ? '' : '\n{d|' + (e.kind === 'low' ? 'low ' : 'top ') + mon(e.x) + '}'
+            formatter: '{v|' + e.t.toFixed(0) + '%}' + (small ? '' : '\n{d|' + (e.kind === 'low' ? 'low ' : 'top ') + mon(e.x) + '}'
               + '\n{p|' + (lead(e) ? e.ext.toFixed(0) + '% ' + e.ext_weeks + 'w before' : ' ') + '}'),   // same height for every head
-            rich: {v: {color: evColor(e), fontSize: narrow ? 11 : 15, fontWeight: 800, align: 'center', lineHeight: narrow ? 13 : 18, fontFamily: font},
+            rich: {v: {color: evColor(e), fontSize: small ? 11 : 15, fontWeight: 800, align: 'center', lineHeight: small ? 13 : 18, fontFamily: font},
                    d: {color: '#9aa1b2', fontSize: 11, align: 'center', lineHeight: 14, fontFamily: font},
                    p: {color: '#6f7688', fontSize: 10, align: 'center', lineHeight: 13, fontFamily: font}}}
   }));
@@ -1026,39 +1086,72 @@ function renderBciIdea(IDEA) {
     itemStyle: e.provisional ? {color: 'rgba(0,0,0,0)', borderColor: LOW, borderWidth: 1.5} : {color: evColor(e)},
     label: {show: true, position: e.kind === 'low' ? 'bottom' : 'top', distance: 3, fontFamily: font,
             align: e.provisional ? 'right' : 'center', offset: [e.provisional ? 8 : 0, 0],
-            color: evColor(e), fontSize: narrow ? 10 : 12, fontWeight: 700,
+            color: evColor(e), fontSize: small ? 10 : 12, fontWeight: 700,
             formatter: (e.provisional ? 'low so far ' : '') + usd(e.price)}
   }));
   const endBadge = {coord: [last, st.t], symbol: 'circle', symbolSize: 10,
                     itemStyle: {color: '#2b3245', borderColor: '#fff', borderWidth: 1.5},
                     label: {show: true, formatter: st.t.toFixed(0) + '%', position: 'right', distance: 6,
-                            color: st.zone_kind === 'tight' ? '#0a0a0f' : '#fff',
-                            backgroundColor: st.zone_kind === 'neutral' ? '#5d6475' : zoneColor[st.zone_kind], borderRadius: 9, padding: [6, 9],
-                            fontSize: narrow ? 13 : 17, fontWeight: 800}};
-  // BUY and SELL written on the left axis, inside their bands
-  const buyAt = (IDEA.tight + 100) / 2, sellAt = (25 + IDEA.loose) / 2;
-  const yTicks = [0, 25, sellAt, IDEA.loose, IDEA.tight, buyAt, 100];
+                            color: st.zone_kind === 'ok' ? '#0a0a0f' : '#fff',
+                            backgroundColor: zoneColor[st.zone_kind], borderRadius: 9, padding: [6, 9],
+                            fontSize: small ? 13 : 17, fontWeight: 800}};
+  // BUY OK and NO ADD written on the left axis, inside their bands
+  const okAt = 86, noAt = 37.5;
+  const yTicks = [0, 25, noAt, IDEA.loose, IDEA.tight, okAt, 100];
   const axisName = {color: '#7d8597', fontSize: 11, fontFamily: font};
+
+  // evidence box, bottom right of the BTC panel, where BTC runs high: what buying in each zone has led to
+  const box = [];
+  if (ev && !narrow) {
+    const cell = v => '{' + (v == null ? 'c' : v >= 0 ? 'cp' : 'cn') + '|' + pct(v) + '}';
+    const row = (key, label, k) => '{' + key + '|■}{l|' + label + '}' + cell(ev.rows[k].h13) + cell(ev.rows[k].h26) + cell(ev.rows[k].h52)
+      + '{s|' + (ev.rows[k].share * 100).toFixed(0) + '% of wks}';
+    const text = [
+      '{t|Bought when tightness was …   BTC after (avg log, ' + ev.from + '–now)}',
+      '{ko| }{l| }{ch|13w}{ch|26w}{ch|52w}',
+      row('ko', '≥ 50  buy ok', 'ok'),
+      row('kn', '< 50  no add', 'noadd'),
+      row('kw', '< 50 + trend break', 'worst'),
+      '{f|Pausing a weekly DCA in red, buying all once it clears:}',
+      '{fb|' + pct(ev.dca_gain) + ' more BTC}{f| — random pauses reach ' + pct(ev.dca_null_q95) + '}',
+      '{f|→ in red: no extra size, no leverage; not a bottom-timing tool}'].join('\n');
+    const base = {fontFamily: font, fontSize: 11, lineHeight: 16, fill: '#c8ccd6'};
+    box.push({type: 'text', right: 96, bottom: 76, z: 10, silent: true,
+              style: Object.assign({text: text, backgroundColor: 'rgba(10,10,15,0.88)', borderColor: '#2a3040', borderWidth: 1,
+                                    borderRadius: 6, padding: [8, 10],
+                                    rich: {t: Object.assign({}, base, {fill: '#9aa1b2', fontWeight: 700}),
+                                           l: Object.assign({}, base, {width: 128}),
+                                           ch: Object.assign({}, base, {width: 46, align: 'right', fill: '#7d8597'}),
+                                           c: Object.assign({}, base, {width: 46, align: 'right'}),
+                                           cp: Object.assign({}, base, {width: 46, align: 'right', fill: '#e8f5e9', fontWeight: 700}),
+                                           cn: Object.assign({}, base, {width: 46, align: 'right', fill: '#ff8a80', fontWeight: 700}),
+                                           s: Object.assign({}, base, {width: 74, align: 'right', fill: '#6f7688', fontSize: 10}),
+                                           ko: Object.assign({}, base, {fill: OK, width: 14}),
+                                           kn: Object.assign({}, base, {fill: NOADD, width: 14}),
+                                           kw: Object.assign({}, base, {fill: WORST, width: 14}),
+                                           f: Object.assign({}, base, {fill: '#9aa1b2'}),
+                                           fb: Object.assign({}, base, {fill: '#fff', fontWeight: 700})}}, base)});
+  }
 
   ideaChart.setOption({
     backgroundColor: 'transparent',
     animation: false,
     axisPointer: {link: [{xAxisIndex: 'all'}]},
+    graphic: box,
     tooltip: {
       trigger: 'axis', axisPointer: {type: 'line', lineStyle: {color: '#555'}},
       backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
       formatter: params => {
-        const i = params[0].dataIndex, t = IDEA.t[i];
-        const z = t >= IDEA.tight ? 'tight' : t < IDEA.loose ? 'loose' : 'neutral';
+        const i = params[0].dataIndex, t = IDEA.t[i], z = zoneAt(i);
         let out = 'week to ' + IDEA.weeks[i];
         if (t != null) out += '<br>Tightness <b style="color:' + zoneColor[z] + '">' + t.toFixed(0) + '%</b> '
-          + '<span style="color:' + zoneColor[z] + '">' + zoneName[z] + '</span>' + (z === 'loose' ? ', sell a trend break' : '');
+          + '<span style="color:' + zoneColor[z] + '">' + zoneName[z] + '</span>';
         const parts = [];
         if (IDEA.real2y[i] != null) parts.push('Real 2y ' + IDEA.real2y[i].toFixed(2) + '%');
         if (IDEA.dxy[i] != null) parts.push('DXY ' + IDEA.dxy[i].toFixed(1));
         if (IDEA.hy[i] != null) parts.push('HY OAS ' + IDEA.hy[i].toFixed(2) + '%');
         if (parts.length) out += '<br>' + parts.join(' &middot; ');
-        if (IDEA.btc[i] != null) out += '<br>BTC ' + usd(IDEA.btc[i]);
+        if (IDEA.btc[i] != null) out += '<br>BTC ' + usd(IDEA.btc[i]) + (IDEA.below[i] ? ' (under its 20w avg)' : '');
         (evAt[IDEA.weeks[i]] || []).forEach(e => {
           out += '<br><span style="color:' + evColor(e) + '">' + (e.kind === 'low' ? '&#9650;' : '&#9660;') + ' BTC '
             + (e.provisional ? 'low so far' : e.kind) + ' ' + usd(e.price) + ' on ' + e.date + '</span>';
@@ -1069,8 +1162,8 @@ function renderBciIdea(IDEA) {
         return out;
       }
     },
-    grid: [{left: 44, right: 84, top: narrow ? 30 : 64, height: '49%'},
-           {left: 44, right: 84, top: '62%', bottom: 64}],
+    grid: [{left: 60, right: 84, top: small ? 30 : 64, height: '49%'},
+           {left: 60, right: 84, top: '62%', bottom: 64}],
     xAxis: [
       {type: 'category', data: IDEA.weeks, gridIndex: 0, boundaryGap: false,
        axisLabel: {show: false}, axisTick: {show: false}, axisLine: {lineStyle: {color: '#3a4152'}}},
@@ -1079,12 +1172,12 @@ function renderBciIdea(IDEA) {
     ],
     yAxis: [
       {type: 'value', gridIndex: 0, min: 0, max: 100, position: 'left',
-       name: narrow ? '' : 'tightness %', nameLocation: 'end', nameGap: 12, nameTextStyle: axisName,
+       name: small ? '' : 'tightness %', nameLocation: 'end', nameGap: 12, nameTextStyle: axisName,
        axisTick: {show: false}, axisLine: {show: false},
        axisLabel: {color: '#888', fontSize: 12, customValues: yTicks,
-                   formatter: v => v === buyAt ? '{b|BUY}' : v === sellAt ? '{s|SELL}' : String(v),
-                   rich: {b: {color: BUY, fontSize: 12, fontWeight: 800, fontFamily: font},
-                          s: {color: SELL, fontSize: 12, fontWeight: 800, fontFamily: font}}},
+                   formatter: v => v === okAt ? '{o|BUY OK}' : v === noAt ? '{x|NO ADD}' : String(v),
+                   rich: {o: {color: OK, fontSize: 11, fontWeight: 800, fontFamily: font},
+                          x: {color: NOADD, fontSize: 11, fontWeight: 800, fontFamily: font}}},
        splitLine: {show: false}},
       {type: 'log', gridIndex: 1, position: 'right', min: v => v.min * 0.3, max: v => v.max * 1.9,
        name: 'BTC, log', nameLocation: 'end', nameGap: 8, nameTextStyle: axisName,
@@ -1102,18 +1195,18 @@ function renderBciIdea(IDEA) {
       {name: 'Tightness', type: 'line', xAxisIndex: 0, yAxisIndex: 0, data: IDEA.t, showSymbol: false, z: 3,
        lineStyle: {color: '#fff', width: 2.2}, itemStyle: {color: '#fff'},
        markArea: {silent: true, label: {show: false}, data: [
-         [{yAxis: IDEA.tight, itemStyle: {color: 'rgba(0,230,118,0.09)'}}, {yAxis: 100}],
-         [{yAxis: 0, itemStyle: {color: 'rgba(255,82,82,0.075)'}}, {yAxis: IDEA.loose}]]},
+         [{yAxis: IDEA.loose, itemStyle: {color: 'rgba(0,230,118,0.055)'}}, {yAxis: 100}],
+         [{yAxis: 0, itemStyle: {color: 'rgba(255,82,82,0.085)'}}, {yAxis: IDEA.loose}]]},
        markLine: {silent: true, symbol: 'none', label: {show: false}, data: [
-         {yAxis: IDEA.tight, lineStyle: {color: BUY, type: 'solid', width: 1.6}},
-         {yAxis: IDEA.loose, lineStyle: {color: SELL, type: [6, 5], width: 1.4}},
+         {yAxis: IDEA.loose, lineStyle: {color: NOADD, type: [6, 5], width: 1.6}},
+         {yAxis: IDEA.tight, lineStyle: {color: '#5d6475', type: 'dotted', width: 1.2}},
          {yAxis: 100, lineStyle: {color: '#3a4152', type: 'dotted', width: 1}},
          {yAxis: 25, lineStyle: {color: '#3a4152', type: 'dotted', width: 1}}].concat(done.map(vline))},
        markPoint: {silent: true, data: heads.concat(tDots, [endBadge])}},
       {name: 'BTC', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: IDEA.btc, showSymbol: false, z: 2,
        lineStyle: {color: '#f7931a', width: 1.5}, itemStyle: {color: '#f7931a'},
        markArea: {silent: true, label: {show: false},
-                  data: shade(v => v >= IDEA.tight, 'rgba(0,230,118,0.14)').concat(shade(v => v < IDEA.loose, 'rgba(255,82,82,0.10)'))},
+                  data: shade('noadd', 'rgba(255,82,82,0.10)').concat(shade('worst', 'rgba(255,23,68,0.24)'))},
        markLine: {silent: true, symbol: 'none', label: {show: false}, data: done.map(vline)},
        markPoint: {silent: true, data: priceMarks}}
     ]
