@@ -1173,6 +1173,36 @@ def build_idea_cycle_lows(close_fallback=None, cfg=IDEA_CYCLE_LOWS, wk=None, hei
     evidence['clock'] = {k: [{'event': w['event'], 'hit': w['hit'], 'days_out': w['days_out']}
                              for w in windows if w['kind'] == k and not w['next']] for k in ('low', 'top')}
 
+    # top band (BT0119): a top's multiple over the cycle-low line has shrunk about exponentially with block height,
+    # log10(top / line) = c + d * h (median fit through the tops), band = fit -/+ the largest miss of a top.
+    # Walk-forward: each top from the tops before it, against the line through the lows dated before it.
+    def mult_fit(ts, ln):
+        x = np.array([t['h'] for t in ts]) / 1e6
+        y = np.log10([t['price'] / ln(t['h']) for t in ts])
+        c, d = _lad_line(x, y)
+        return (lambda h: ln(h) * 10 ** (c + d * np.asarray(h, float) / 1e6)), float(np.abs(y - c - d * x).max())
+    band = None
+    tb_wf = []
+    if len(tops) >= 3:
+        top_c, top_w = mult_fit(tops, line)
+        b_end = top_next['hi'] if top_next else tops[-1]['h']
+        hs = np.union1d(np.geomspace(max(x0, tops[0]['h']), b_end, 90), [tops[-1]['h']])   # the split is a vertex of both halves
+        band = {'pts': [[round(float(h)), round(float(top_c(h) / 10 ** top_w), 2), round(float(top_c(h) * 10 ** top_w), 2)]
+                        for h in hs],
+                'split': round(tops[-1]['h']), 'half_width': round(10 ** top_w - 1, 3)}
+        if top_next:
+            ends = [top_c(top_next['lo']), top_c(top_next['hi'])]
+            band['next'] = [round(min(ends) / 10 ** top_w), round(max(ends) * 10 ** top_w)]
+        for k in range(2, len(tops)):
+            prior_lows = [lw for lw in lows if pd.Timestamp(lw['date']) < pd.Timestamp(tops[k]['date'])]
+            if len(prior_lows) < 2:
+                continue
+            ak, sk, _ = line_through(prior_lows)
+            fk, wk_ = mult_fit(tops[:k], lambda h, ak=ak, sk=sk: 10 ** (ak + sk * np.log10(h)))
+            pk = float(fk(tops[k]['h']))
+            tb_wf.append({'label': tops[k]['label'][-4:], 'err': round(pk / tops[k]['price'] - 1, 3),
+                          'inside': bool(abs(np.log10(tops[k]['price'] / pk)) <= wk_) if k >= 3 else None})
+
     years = []
     for yr in range(2012, 2032, 2):
         h = float(h_at([pd.Timestamp(f'{yr}-01-01')])[0])
@@ -1187,30 +1217,40 @@ def build_idea_cycle_lows(close_fallback=None, cfg=IDEA_CYCLE_LOWS, wk=None, hei
               'low_window': run_win['span'] if run_win else None,
               'in_low_window': bool(run_win and run_win['lo'] <= now_h <= run_win['hi']),
               'top_window': top_next['span'] if top_next else None,
+              'top_band': band.get('next') if band else None,
               'low_window_next': low_next['span'] if low_next else None}
-    note = ("Median (least-absolute) regression of log close on log block height through the bear-market lows "
-            "(&ldquo;protocol time&rdquo;); a median line runs exactly through at least two of the points, here "
+    clock = lambda k: ', '.join(c['event'] + (' inside' if c['hit'] else f" {abs(c['days_out'])} d {'early' if c['days_out'] < 0 else 'late'}")
+                                for c in evidence['clock'][k])
+    mults = ' &rarr; '.join(f'{m:.0f}&times;' if m >= 10 else f'{m:.1f}&times;' for m in (t['price'] / line(t['h']) for t in tops))
+    band_txt = '' if not band else (
+        "<span style=\"color:#ffb74d\">Amber band, tops</span> (highest close between two lows): their multiple over "
+        f"the blue line, {mults}, has shrunk about exponentially with block height; the band is that fit "
+        f"&plusmn;{band['half_width']:.0%}, the largest miss of a top (BT0119). Each top from the tops before it: "
+        + ', '.join(f"{w['label']} {w['err']:+.0%}" + ('' if w['inside'] is None else ' (inside)' if w['inside'] else ' (above the band)' if w['err'] > 0 else ' (below the band)')
+                    for w in tb_wf)
+        + "; a straight power law through the tops missed by +13/+56/+193% (BT0117). ")
+    note = ("<span style=\"color:#4a9eff\">Blue line</span>: median (least-absolute) regression of log close on log "
+            "block height (&ldquo;protocol time&rdquo;) through the bear-market lows; it runs through "
             f"{', '.join(lw['label'] for lw, r in zip(lows, resid) if abs(r) < 1e-4)}; "
             f"{', '.join(lw['label'] + f' sits {10 ** r - 1:+.0%} off it' for lw, r in zip(lows, resid) if abs(r) >= 1e-4)}"
             ". Next low = last low + the "
             f"mean gap between lows ({np.mean(np.diff([lw['h'] for lw in lows])):,.0f} blocks, about "
             f"{np.mean(np.diff([lw['h'] for lw in lows])) / rate / 365.25:.1f} years at today's "
-            f"{rate:.0f} blocks a day). The {run['label']} low is the lowest close since the {cfg['cycle_top'][:7]} top: "
-            "if BTC closes under it, that low, the line and the projection move with it &mdash; five points and "
-            "the latest one not final, so the projection is a scenario, not a floor. Walk-forward (box, BT0116): "
-            "each low called from the lows before it. Halving clock (dotted lines, BT0118): lows have come "
-            f"{min(offs_by['low']) / 1e3:.0f}&ndash;{max(offs_by['low']) / 1e3:.0f}k blocks before the next halving, "
-            "<span style=\"color:#ffb74d\">tops</span> (highest close between two lows) "
-            f"{min(offs_by['top']) / 1e3:.0f}&ndash;{max(offs_by['top']) / 1e3:.0f}k after the previous one; the "
-            "shaded strips are those ranges, each taken from the cycles before it (red: low window, amber: top "
-            "window). Tops do not follow a power law (BT0117): their multiple over this line fell "
-            f"{', '.join(f'{m:.0f}&times;' if m >= 10 else f'{m:.1f}&times;' for m in (t['price'] / line(t['h']) for t in tops))} "
-            "&mdash; block heights from blockchain.com's coin supply "
+            f"{rate:.0f} blocks a day). The {run['label']} low is the lowest close since the {cfg['cycle_top'][:7]} top, "
+            "not final: a lower close moves the low, the line and the projection. Each low from the lows before it "
+            "(BT0116): " + ', '.join(f"{w['label']} {w['err']:+.0%} / {abs(w['days'])} d {'early' if w['days'] < 0 else 'late'}" for w in wf)
+            + f"; BTC closed under the line on {evidence['share_below']:.0%} of days since {evidence['from']} "
+            f"({evidence['share_below_2017']:.0%} since 2017), at worst {evidence['deepest']:+.0%} in {evidence['deepest_date']}. "
+            + band_txt
+            + "Dotted lines: halvings. Strips: halving-clock windows, each from the cycles before it (BT0118): red, lows "
+            f"{min(offs_by['low']) / 1e3:.0f}&ndash;{max(offs_by['low']) / 1e3:.0f}k blocks before a halving "
+            f"({clock('low')}); amber, tops {min(offs_by['top']) / 1e3:.0f}&ndash;{max(offs_by['top']) / 1e3:.0f}k "
+            f"after one ({clock('top')}) &mdash; block heights from blockchain.com's coin supply "
             f"&mdash; {cfg['source']} &mdash; refreshes daily &mdash; an idea, not a validated signal")
     return {'kind': 'cyclelows', 'title': cfg['title'], 'source': cfg['source'], 'note': note,
             'price': price, 'lows': lows, 'fit': {'a': a, 's': s}, 'proj': proj, 'x_range': [x0, x1],
             'years': years, 'evidence': evidence, 'status': status, 'tops': tops, 'windows': windows,
-            'halvings': halvings}
+            'halvings': halvings, 'top_band': band}
 
 
 IDEA_JS = r"""
@@ -1252,24 +1292,17 @@ function renderIdea() {
   ideaChart.resize();
 }
 function renderCycleLowsIdea(IDEA) {
-  const st = IDEA.status, ev = IDEA.evidence, P = IDEA.proj;
+  const st = IDEA.status, P = IDEA.proj;
   const narrow = ideaChart.getWidth() < 900;
   const RED = '#ff5252', BLUE = '#4a9eff', BTC = '#f7931a', UP = '#00e676';
   const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M'
     : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K' : '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
-  const full = v => '$' + Math.round(v).toLocaleString('en-US');
   const pct = v => (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(Math.abs(v) < 0.095 ? 1 : 0) + '%';
   const blocks = v => Math.round(v).toLocaleString('en-US');
   const line = h => Math.pow(10, IDEA.fit.a + IDEA.fit.s * Math.log10(h));
   const vsColor = v => v >= 0 ? UP : RED;
   const [x0, x1] = IDEA.x_range;
   const lows = IDEA.lows, run = lows[lows.length - 1];
-  const dash = t => t.replace(/&ndash;/g, '–');
-  const clockText = cs => cs.map(c => c.hit ? `${c.event} hit` : `${c.event} ${Math.abs(c.days_out)} d ${c.days_out < 0 ? 'early' : 'late'}`).join(', ');
-  const wfText = ev.wf.map(w => `${w.label} ${pct(w.err)}, ${Math.abs(w.days)} d ${w.days < 0 ? 'early' : 'late'}`).join(' &middot; ');
-  const evLine = !narrow ? '' : `
-    <div class="info-item"><span class="info-label">Each low called from the lows before it: </span><span class="info-value">${wfText}</span><span class="info-label"> &middot; BTC under the line on ${(ev.share_below * 100).toFixed(0)}% of days since ${ev.from}</span></div>
-    <div class="info-item"><span class="info-label">Halving clock, from the cycles before: </span><span class="info-value">lows ${clockText(ev.clock.low)} &middot; tops ${clockText(ev.clock.top)}</span></div>`;
   document.getElementById('idea-status').innerHTML = `
     <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
     <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${usd(st.price)}</span></div>
@@ -1277,8 +1310,8 @@ function renderCycleLowsIdea(IDEA) {
     <div class="info-item"><span class="info-label">Low so far (since the ${st.cycle_top} top) </span><span class="info-value">${usd(st.run_low)}</span><span class="info-label"> ${st.run_label}</span> <span style="color:${vsColor(st.vs_low)}">BTC ${pct(st.vs_low)}</span></div>
     <div class="info-item"><span class="info-label">Next low, projected </span><span class="info-value">${P.label} &middot; ${usd(P.price)}</span><span class="info-label"> at block ${blocks(P.h)}</span></div>${st.low_window ? `
     <div class="info-item"><span class="info-label">Low window (halving clock) </span><span class="info-value" style="color:#ff8a80">${st.low_window}</span>${st.in_low_window ? ' <span style="color:#ffcc80">now inside</span>' : ''}</div>` : ''}${st.top_window ? `
-    <div class="info-item"><span class="info-label">Next top window </span><span class="info-value" style="color:#ffcc80">${st.top_window}</span></div>` : ''}
-    <div class="info-item"><span class="info-label">block ${blocks(st.height)} &middot; ${st.date}</span></div>${evLine}`;
+    <div class="info-item"><span class="info-label">Next top window </span><span class="info-value" style="color:#ffcc80">${st.top_window}${st.top_band ? ' &middot; ' + usd(st.top_band[0]) + '–' + usd(st.top_band[1]) : ''}</span></div>` : ''}
+    <div class="info-item"><span class="info-label">block ${blocks(st.height)} &middot; ${st.date}</span></div>`;
 
   const yTicks = [1, 10, 100, 1e3, 1e4, 1e5, 1e6];
   const yLab = v => v >= 1e6 ? '$' + v / 1e6 + 'M' : v >= 1e3 ? '$' + v / 1e3 + 'k' : '$' + v;
@@ -1295,62 +1328,45 @@ function renderCycleLowsIdea(IDEA) {
             align: l.provisional ? 'right' : 'left', offset: [l.provisional ? 6 : -6, 0]}
   }));
   const left = narrow ? 52 : 74;
-  const graphic = [
-    {type: 'text', left: left + (narrow ? 12 : 30), top: narrow ? 40 : 62, silent: true,
-     style: {text: 'next cycle low, projected', fill: '#888', font: `${narrow ? 11 : 15}px sans-serif`}},
-    {type: 'text', left: left + (narrow ? 12 : 30), top: narrow ? 56 : 84, silent: true,
-     style: {text: P.label + '\n' + full(P.price), fill: '#e0e0e0', font: `700 ${narrow ? 22 : 40}px sans-serif`, lineHeight: narrow ? 28 : 50}}
-  ];
-  const clockRich = cs => cs.map(c => c.hit ? `{ok|${c.event} hit}` : `{bad|${c.event} ${Math.abs(c.days_out)} d ${c.days_out < 0 ? 'early' : 'late'}}`).join('{n|  ·  }');
-  if (!narrow) graphic.push({type: 'text', left: '46%', bottom: 72, z: 10, silent: true, style: {
-    text: ['{t|Each low called from the lows before it (BT0116)}',
-           '{h| }{hv|price}{hd|timing}',
-           ...ev.wf.map(w => `{l|${w.label}}{v|${pct(w.err)}}{d|${Math.abs(w.days)} days ${w.days < 0 ? 'early' : 'late'}}`),
-           '{t|Halving clock: window from the cycles before (BT0118)}',
-           `{c|lows}${clockRich(ev.clock.low)}`,
-           `{c|tops}${clockRich(ev.clock.top)}`,
-           `{n|BTC closed under the line on ${(ev.share_below * 100).toFixed(0)}% of days since ${ev.from}}`,
-           `{n|(${(ev.share_below_2017 * 100).toFixed(0)}% since 2017), at worst ${pct(ev.deepest)} in ${ev.deepest_date}}`,
-           '{k|→ five points, the latest not final: a scenario, not a floor}'].join('\n'),
-    backgroundColor: 'rgba(10,10,15,0.88)', borderColor: '#2a3040', borderWidth: 1, borderRadius: 6, padding: [8, 10],
-    rich: {t: {fill: '#e0e0e0', fontWeight: 700, fontSize: 12, lineHeight: 20},
-           h: {fill: '#666', fontSize: 11, width: 120, lineHeight: 16},
-           hv: {fill: '#666', fontSize: 11, width: 50, align: 'right', lineHeight: 16},
-           hd: {fill: '#666', fontSize: 11, width: 110, align: 'right', lineHeight: 16},
-           l: {fill: '#b8bcc8', fontSize: 12, width: 120, lineHeight: 18},
-           v: {fill: '#e0e0e0', fontWeight: 700, fontSize: 12, width: 50, align: 'right', lineHeight: 18},
-           d: {fill: '#b8bcc8', fontSize: 12, width: 110, align: 'right', lineHeight: 18},
-           n: {fill: '#b8bcc8', fontSize: 12, lineHeight: 18},
-           c: {fill: '#888', fontSize: 12, width: 40, lineHeight: 18},
-           ok: {fill: '#00e676', fontSize: 12, lineHeight: 18},
-           bad: {fill: '#ff5252', fontSize: 12, lineHeight: 18},
-           k: {fill: '#ffcc80', fontSize: 12, lineHeight: 22}}}});
-
-  // halvings (dotted) and the halving-clock windows: red = lows, amber = tops; past ones faint, running/next labelled
-  const halvLines = IDEA.halvings.map(hv => ({xAxis: hv.h, label: {formatter: 'halving ' + hv.label + (hv.est ? ' (est.)' : '')}}));
-  let nLab = 0;
+  // halvings (dotted) and the halving-clock windows: red = lows, amber = tops; past ones faint, running/next outlined.
+  // No text in the plot beyond prices and dates: the evidence is in the note (Chris 2026-12-02)
+  const halvLines = IDEA.halvings.map(hv => ({xAxis: hv.h, label: {formatter: 'halving ' + hv.label.slice(-4)}}));
   const winAreas = IDEA.windows.map(w => {
     const low = w.kind === 'low', strong = w.next || w.running;
-    const txt = w.next ? (low ? 'next low window\n' : 'next top window\n') + dash(w.span)
-      : w.running ? 'low window\n' + dash(w.span) + (st.in_low_window ? '\n(now inside)' : '') : '';
-    const off = txt ? -34 * nLab++ : 0;
     return [{xAxis: w.lo,
              itemStyle: {color: low ? `rgba(255,82,82,${strong ? 0.14 : 0.07})` : `rgba(255,183,77,${strong ? 0.16 : 0.08})`,
                          borderColor: strong ? (low ? 'rgba(255,82,82,0.55)' : 'rgba(255,183,77,0.6)') : 'rgba(0,0,0,0)',
-                         borderWidth: strong ? 1 : 0, borderType: 'dashed'},
-             label: {show: !!txt, formatter: txt, position: 'insideBottom', offset: [0, off], distance: 6,
-                     color: low ? '#ff8a80' : '#ffcc80', fontSize: narrow ? 9 : 11, lineHeight: narrow ? 11 : 13}},
+                         borderWidth: strong ? 1 : 0, borderType: 'dashed'}},
             {xAxis: w.hi}];
   });
   const topData = IDEA.tops.filter(t => t.h >= x0).map(t => ({
     value: [t.h, t.price],
-    label: {formatter: t.label + '\n' + usd(t.price) + ' · ' + (t.price / line(t.h)).toFixed(t.price / line(t.h) >= 10 ? 0 : 1) + '× line'}
+    label: {formatter: usd(t.price)}
   }));
+
+  // top band (BT0119): solid up to the last top, dashed where it is projected, its range written at the end
+  const TB = IDEA.top_band;
+  const bandPoly = (pts, fill, dashed) => ({
+    type: 'custom', silent: true, z: 1, data: [[pts[0][0], pts[0][1]]],
+    renderItem: (params, api) => params.dataIndex ? null : {
+      type: 'polygon',
+      shape: {points: pts.map(p => api.coord([p[0], p[2]])).concat(pts.slice().reverse().map(p => api.coord([p[0], p[1]])))},
+      style: {fill: fill, stroke: dashed ? 'rgba(255,183,77,0.55)' : 'rgba(255,183,77,0.25)', lineWidth: 1, lineDash: dashed ? [5, 4] : null}}
+  });
+  const bandSeries = !TB ? [] : [
+    bandPoly(TB.pts.filter(p => p[0] <= TB.split), 'rgba(255,183,77,0.13)', false),
+    bandPoly(TB.pts.filter(p => p[0] >= TB.split), 'rgba(255,183,77,0.09)', true)];
+  if (TB && TB.pts.length && TB.pts[TB.pts.length - 1][0] > TB.split) {
+    const e = TB.pts[TB.pts.length - 1];
+    bandSeries.push({type: 'scatter', silent: true, z: 4, symbolSize: 0, data: [[e[0], e[2]]],
+      label: {show: true, position: 'top', distance: 4, color: '#ffcc80', fontSize: narrow ? 9 : 11,
+              formatter: usd(st.top_band ? st.top_band[0] : e[1]) + '–' + usd(st.top_band ? st.top_band[1] : e[2])}});
+  }
 
   ideaChart.setOption({
     backgroundColor: 'transparent',
     animation: false,
-    graphic: graphic,
+    graphic: [],
     tooltip: {
       trigger: 'axis',
       axisPointer: {type: 'cross', label: {formatter: p => p.axisDimension === 'x' ? blocks(p.value) : usd(p.value)}},
@@ -1375,6 +1391,7 @@ function renderCycleLowsIdea(IDEA) {
              axisTick: {customValues: yTicks}, axisLabel: {color: '#888', customValues: yTicks, formatter: yLab},
              splitLine: {lineStyle: {color: '#1a1a2e'}}}],
     series: [
+      ...bandSeries,
       {name: 'BTC', type: 'line', data: IDEA.price, showSymbol: false, z: 2, encode: {x: 0, y: 1},
        lineStyle: {color: BTC, width: 1.2, opacity: 0.7}},
       {name: 'Cycle-low line', type: 'line', data: [[x0, line(x0)], [run.h, line(run.h)]], showSymbol: false,
