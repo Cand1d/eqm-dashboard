@@ -1253,6 +1253,92 @@ def build_idea_cycle_lows(close_fallback=None, cfg=IDEA_CYCLE_LOWS, wk=None, hei
             'halvings': halvings, 'top_band': band}
 
 
+# Idea 6: the four-year cycle as calendar years, one row per cycle (transcribed from a shared chart, 2026-12-04).
+# Bear = the year after a cycle top, then Pre-Bull, 1st Bull (the halving year), 2nd Bull (the top year).
+# Weekly candles and each year's return refresh daily; BT0121 checked the phases on daily closes.
+
+IDEA_CYCLE_YEARS = {
+    'title': 'BTC Four-Year Cycle',
+    'source': 'transcribed from a shared chart, 2026-12-04',
+    'phases': [('bear', 'Bear'), ('pre', 'Pre-Bull'), ('bull1', '1st Bull'), ('bull2', '2nd Bull')],
+    'cycles': [2014, 2018, 2022, 2026],    # each row by its Bear year
+}
+
+
+def build_idea_cycle_years(close_fallback=None, cfg=IDEA_CYCLE_YEARS, wk=None, today=None):
+    if close_fallback is None or not len(close_fallback):
+        return None
+    px = close_fallback.astype(float).sort_index()
+    px = px[~px.index.duplicated(keep='last')]
+    if wk is None:
+        wk = fetch_btc_weekly_ohlc(px)
+    # weeks before the OHLC history starts (yfinance BTC-USD begins Sep 2014): candles from daily closes
+    d = pd.DataFrame({'Open': px.shift(1).fillna(px), 'Close': px})
+    d['High'] = d[['Open', 'Close']].max(axis=1)
+    d['Low'] = d[['Open', 'Close']].min(axis=1)
+    cw = d.resample('W-SUN').agg({'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last'}).dropna()
+    cw.index = cw.index - pd.Timedelta(days=6)
+    weeks = cw if wk is None or not len(wk) else pd.concat([cw[cw.index < wk.index[0]], wk])
+    today = pd.Timestamp(today) if today is not None else px.index[-1]
+    names = [n for _, n in cfg['phases']]
+    r2 = lambda v: round(float(v), 2 if v < 100 else 0)
+
+    def year_ret(y):
+        prev, cur = px.loc[:f'{y - 1}-12-31'], px.loc[f'{y}-01-01':f'{y}-12-31']
+        if not len(prev) or not len(cur):
+            return None
+        return {'ret': round(float(cur.iloc[-1] / prev.iloc[-1] - 1), 4), 'full': cur.index[-1] >= pd.Timestamp(f'{y}-12-31'),
+                'to': cur.index[-1].strftime('%Y-%m-%d')}
+
+    rows = []
+    for y0 in cfg['cycles']:
+        w = weeks[(weeks.index >= pd.Timestamp(f'{y0}-01-01') - pd.Timedelta(days=6)) & (weeks.index < pd.Timestamp(f'{y0 + 4}-01-01'))]
+        x = [min(max(((m + pd.Timedelta(days=3)) - pd.Timestamp(f'{y0}-01-01')).days / 365.25, 0.0), 4.0) for m in w.index]
+        span = px.loc[f'{y0}-01-01':f'{y0 + 3}-12-31']
+        cells = []
+        for k in range(4):
+            r = year_ret(y0 + k)
+            cells.append({'year': y0 + k, 'ret': r['ret'] if r else None, 'full': bool(r and r['full'])})
+        rows.append({
+            'y0': y0, 'cells': cells,
+            'candles': [[round(xx, 4), r2(o), r2(c), r2(l), r2(h)] for xx, o, c, l, h in
+                        zip(x, w['Open'], w['Close'], w['Low'], w['High'])],
+            'dates': [m.strftime('%Y-%m-%d') for m in w.index],
+            'top': None if not len(span) else {'date': span.idxmax().strftime('%Y-%m-%d'), 'price': float(span.max())},
+            'low': None if not len(span) else {'date': span.idxmin().strftime('%Y-%m-%d'), 'price': float(span.min())},
+        })
+
+    k_now = (today.year - cfg['cycles'][0]) % 4
+    ph_now, ph_next = names[k_now], names[(k_now + 1) % 4]
+    ytd = year_ret(today.year)
+    past = lambda k: [c for row in rows for c in [row['cells'][k]] if c['full']]
+    nxt = past((k_now + 1) % 4)
+    done = [row for row in rows if all(c['full'] for c in row['cells'])]
+    pct = lambda v: f"{v:+.0%}".replace('-', '&minus;')
+    frac = lambda s: (pd.Timestamp(s).dayofyear - 1) / (366 if pd.Timestamp(s).is_leap_year else 365)
+    status = {'price': float(px.iloc[-1]), 'date': px.index[-1].strftime('%Y-%m-%d'), 'year': int(today.year),
+              'phase': ph_now, 'phase_kind': cfg['phases'][k_now][0], 'ytd': ytd['ret'] if ytd else None,
+              'next_phase': ph_next, 'next_year': int(today.year) + 1,
+              'next_past': [{'year': c['year'], 'ret': c['ret']} for c in nxt],
+              'zone_label': f"{ph_now} year {today.year}" + (f" ({ytd['ret']:+.0%} so far)" if ytd else '')}
+    phase_txt = '; '.join(f"{n} {', '.join(pct(c['ret']) for c in past(k))}" for k, n in enumerate(names))
+    note = ("Weekly candles, one row per four-year cycle, one column per calendar year: Bear is the year after a "
+            "cycle top, 1st Bull the halving year, 2nd Bull the year of the next top. Each label is that year's "
+            f"return, last close to last close. Complete years so far (BT0121): {phase_txt}. "
+            "Every complete row topped in its 2nd Bull year (" + ', '.join(pd.Timestamp(r['top']['date']).strftime('%b %Y') for r in done)
+            + ") but earlier each time, " + ', '.join(f"{frac(r['top']['date']):.0%}" for r in done)
+            + " of the way through the year, so the 2nd Bull year itself ended "
+            + ', '.join(pct(r['cells'][3]['ret']) for r in done)
+            + ". The lows fell late in the Bear year (" + ', '.join(pd.Timestamp(r['low']['date']).strftime('%b %Y') for r in rows[1:])
+            + f", the last one not final) or just after it ({pd.Timestamp(rows[0]['low']['date']):%b %Y}). "
+            "The cycle before the first row does not fit the labels: 2011, a &ldquo;Pre-Bull&rdquo; year, rose about "
+            "fifteenfold and crashed. Three complete cycles, and the columns are the halving clock in calendar years "
+            f"(see the Halving Cycles and Cycle Lows ideas) &mdash; 2014 to Sep 2014 from daily closes &mdash; {cfg['source']} "
+            "&mdash; refreshes daily &mdash; an idea, not a validated signal")
+    return {'kind': 'cycleyears', 'title': cfg['title'], 'source': cfg['source'], 'note': note,
+            'phases': [{'kind': k, 'name': n} for k, n in cfg['phases']], 'rows': rows, 'status': status}
+
+
 IDEA_JS = r"""
 let ideaChart = null;
 let showingIdeas = false;
@@ -1288,6 +1374,7 @@ function renderIdea() {
   else if (idea.kind === 'halving') renderHalvingIdea(idea);
   else if (idea.kind === 'bci') renderBciIdea(idea);
   else if (idea.kind === 'cyclelows') renderCycleLowsIdea(idea);
+  else if (idea.kind === 'cycleyears') renderCycleYearsIdea(idea);
   else renderPlanIdea(idea);
   ideaChart.resize();
 }
@@ -1420,6 +1507,66 @@ function renderCycleLowsIdea(IDEA) {
                   lineStyle: {color: vsColor(st.vs_line), type: 'dotted', width: 1.5},
                   data: [[{coord: [st.height, st.price]}, {coord: [st.height, st.line]}]]}}
     ]
+  }, true);
+}
+function renderCycleYearsIdea(IDEA) {
+  // one grid per cycle, stacked; columns = calendar years tinted by phase; the only text in the plot is
+  // each year and its return (little text, Chris 2026-12-02)
+  const st = IDEA.status, rows = IDEA.rows, n = rows.length;
+  const narrow = ideaChart.getWidth() < 900;
+  const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M'
+    : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K' : '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+  const pct = v => (v >= 0 ? '+' : '−') + Math.abs(v * 100).toLocaleString('en-US', {maximumFractionDigits: 0}) + '%';
+  const TINT = {bear: 'rgba(255,82,82,0.11)', pre: 'rgba(74,158,255,0.11)', bull1: 'rgba(38,166,154,0.13)', bull2: 'rgba(0,200,83,0.12)'};
+  const INKC = {bear: '#ff8a80', pre: '#82b1ff', bull1: '#4db6ac', bull2: '#69f0ae'};
+  const kindOf = IDEA.phases.map(p => p.kind);
+  const nextPast = st.next_past.map(c => c.year + ' ' + pct(c.ret)).join(', ');
+  document.getElementById('idea-status').innerHTML = `
+    <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
+    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${usd(st.price)}</span></div>
+    <div class="info-item"><span class="info-label">Now </span><span class="info-value" style="color:${INKC[st.phase_kind]}">${st.phase} year ${st.year}</span>${st.ytd == null ? '' : ` <span style="color:${st.ytd >= 0 ? '#00e676' : '#ff5252'}">${pct(st.ytd)} so far</span>`}</div>
+    <div class="info-item"><span class="info-label">Next </span><span class="info-value">${st.next_phase} ${st.next_year}</span><span class="info-label"> earlier: ${nextPast}</span></div>
+    <div class="info-item"><span class="info-label">${st.date}</span></div>`;
+
+  const H = ideaChart.getHeight(), W = ideaChart.getWidth();
+  const top0 = 12, bottom0 = narrow ? 34 : 40, gap = narrow ? 6 : 10, left = narrow ? 8 : 16, right = narrow ? 8 : 16;
+  const rowH = (H - top0 - bottom0 - gap * (n - 1)) / n;
+  const candleW = Math.max(1, Math.floor((W - left - right) / (4 * 52) * 0.62));
+  const grids = [], xAxes = [], yAxes = [], series = [];
+  rows.forEach((row, i) => {
+    grids.push({left: left, right: right, top: top0 + i * (rowH + gap), height: rowH});
+    const last = i === n - 1;
+    xAxes.push({type: 'value', gridIndex: i, min: 0, max: 4, splitLine: {show: false}, axisTick: {show: false},
+                axisLine: {show: false},
+                axisLabel: {show: last, customValues: [0.5, 1.5, 2.5, 3.5], margin: 12, color: '#e0e0e0',
+                            fontSize: narrow ? 12 : 16, fontWeight: 700, formatter: v => IDEA.phases[Math.floor(v)].name}});
+    // headroom above the candles for the year labels (log axis, so in ratio terms)
+    const lo = Math.min(...row.candles.map(c => c[3])), hi = Math.max(...row.candles.map(c => c[4]));
+    const r = Math.max(hi / lo, 1.5);
+    yAxes.push({type: 'log', gridIndex: i, min: lo / Math.pow(r, 0.04), max: hi * Math.pow(r, 0.3), show: false});
+    const areas = row.cells.map((c, k) => [{
+      xAxis: k, itemStyle: {color: TINT[kindOf[k]]},
+      label: {show: true, position: 'insideTop', distance: 4,
+              formatter: '{y|' + c.year + '}' + (c.ret == null ? '' : '  {r|' + pct(c.ret) + (c.full ? '' : ' so far') + '}'),
+              rich: {y: {color: INKC[kindOf[k]], fontSize: narrow ? 11 : 15, fontWeight: 700},
+                     r: {color: '#c8ccd6', fontSize: narrow ? 10 : 13}}}}, {xAxis: k + 1}]);
+    series.push({name: 'cycle ' + row.y0, type: 'candlestick', xAxisIndex: i, yAxisIndex: i, data: row.candles,
+                 barWidth: candleW,
+                 itemStyle: {color: '#0a0a0f', color0: '#9aa1b2', borderColor: '#d0d4de', borderColor0: '#9aa1b2', borderWidth: 1},
+                 markArea: {silent: true, data: areas}});
+  });
+
+  ideaChart.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    grid: grids, xAxis: xAxes, yAxis: yAxes, series: series,
+    tooltip: {
+      trigger: 'item', backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
+      formatter: p => {
+        const row = rows[p.seriesIndex], dt = row.dates[p.dataIndex], v = p.data;
+        return `week of ${dt}<br>open ${usd(v[1])} &middot; close ${usd(v[2])}<br>low ${usd(v[3])} &middot; high ${usd(v[4])}`;
+      }
+    }
   }, true);
 }
 function renderBciIdea(IDEA) {
@@ -2544,7 +2691,7 @@ if __name__ == '__main__':
         btc_weekly = None
         print(f"  idea: weekly candles failed ({e})")
     for builder in (build_idea_cycle_plan, build_idea_log_channel, build_idea_halving_cycles, build_idea_bci,
-                    build_idea_cycle_lows):
+                    build_idea_cycle_lows, build_idea_cycle_years):
         try:
             idea = builder(btc_close, wk=btc_weekly)
             if idea:
