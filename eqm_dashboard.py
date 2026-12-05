@@ -1339,6 +1339,177 @@ def build_idea_cycle_years(close_fallback=None, cfg=IDEA_CYCLE_YEARS, wk=None, t
             'phases': [{'kind': k, 'name': n} for k, n in cfg['phases']], 'rows': rows, 'status': status}
 
 
+# Idea 7: Empirical Realized Floor Model (ERFM), from an X post, 2026-12-05.
+# As posted: 0.85 * (realized cap - cumulative USD transfer volume) / 21M. Taken literally, the volume sum (~$15T,
+# blockchain.com estimate) is 14x realized cap and the line has been negative since 2010. The posted "~$40k" matches
+# the line without that term, 0.85 * realized cap / 21M, which is what is drawn. Test: BT0123.
+
+IDEA_ERFM = {
+    'title': 'BTC Empirical Realized Floor',
+    'source': 'from an X post (ERFM), 2026-12-05',
+    'k': 0.85, 'max_supply': 21e6, 'zone': 1.10,
+    # cycle tops and the lowest close after each (as in the Cycle Lows idea); the Mar 2020 crash is shown, not fitted
+    'tops': ['2011-06-08', '2013-12-04', '2017-12-16', '2021-11-08'],
+    'lows': ['2011-11-18', '2015-01-14', '2018-12-15', '2022-11-09'],
+    'crash': '2020-03-12',
+    # the running cycle: its low is the lowest close since this top. After a new cycle top, move that low into
+    # 'lows' (and the old top into 'tops') and set the new top here.
+    'cycle_top': '2025-10-06',
+    'from': '2011-06-01',   # realized cap is near zero before (coins mined at ~$0): the line dives off the chart
+}
+
+
+def fetch_realized_cap():
+    """Daily BTC price, realized cap (market cap / MVRV) and coins issued, Coin Metrics community API."""
+    url = ("https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc"
+           "&metrics=PriceUSD,CapMrktCurUSD,CapMVRVCur,SplyCur&frequency=1d&start_time=2010-07-01&page_size=10000")
+    rows = []
+    while url:
+        j = requests.get(url, timeout=60).json()
+        rows += j['data']
+        url = j.get('next_page_url')
+    df = pd.DataFrame(rows)
+    df.index = pd.to_datetime(df['time']).dt.tz_localize(None).dt.normalize()
+    df = df[['PriceUSD', 'CapMrktCurUSD', 'CapMVRVCur', 'SplyCur']].apply(pd.to_numeric, errors='coerce').dropna()
+    df = df[(df.PriceUSD > 0) & (df.CapMVRVCur > 0)]
+    return pd.DataFrame({'price': df.PriceUSD, 'rc': df.CapMrktCurUSD / df.CapMVRVCur, 'supply': df.SplyCur})
+
+
+def build_idea_erfm(close_fallback=None, cfg=IDEA_ERFM, wk=None, cm=None):
+    cm = fetch_realized_cap() if cm is None else cm
+    if cm is None or len(cm) < 1000:
+        return None
+    px = cm['price']
+    base = cm['rc'] / cfg['max_supply']               # realized cap per eventual coin
+    E = cfg['k'] * base
+    RP = cm['rc'] / cm['supply']
+    sig = lambda v: float(f"{v:.4g}")
+    usd = lambda v: f"${v / 1e3:,.1f}K" if v >= 1e4 else f"${v:,.0f}" if v >= 100 else f"${v:,.2f}"
+    pct = lambda v: f"{v:+.0%}".replace('-', '&minus;')
+
+    def wick(t):
+        if wk is None or not len(wk):
+            return None
+        w = wk[(wk.index <= t) & (wk.index > t - pd.Timedelta(days=7))]
+        return None if not len(w) else float(w['Low'].iloc[-1])
+
+    def low_row(date, kind):
+        t = pd.Timestamp(date)
+        r = {'date': t.strftime('%Y-%m-%d'), 'label': t.strftime('%b %Y'), 'price': float(px.loc[t]),
+             'floor': float(E.loc[t]), 'ratio': float(px.loc[t] / E.loc[t]), 'k': float(px.loc[t] / base.loc[t]),
+             'mvrv': float(px.loc[t] / RP.loc[t]), 'sply': float(cm['supply'].loc[t] / cfg['max_supply']), 'kind': kind}
+        wl = wick(t)
+        r['wick_ratio'] = None if wl is None else float(min(wl, r['price']) / r['floor'])
+        return r
+
+    lows = [low_row(d, 'low') for d in cfg['lows']]
+    crash = low_row(cfg['crash'], 'crash')
+    run = px.loc[cfg['cycle_top']:]
+    run_low = low_row(run.idxmin(), 'running')
+    # closes newer than Coin Metrics (the dashboard feed runs a day ahead) count for the running low
+    newer = close_fallback[close_fallback.index > px.index[-1]] if close_fallback is not None else pd.Series(dtype=float)
+    if len(newer) and float(newer.min()) < run_low['price']:
+        t = newer.idxmin()
+        run_low.update({'date': t.strftime('%Y-%m-%d'), 'label': t.strftime('%b %Y'), 'price': float(newer.min()),
+                        'ratio': float(newer.min()) / float(E.iloc[-1]), 'wick_ratio': None})
+
+    # walk-forward from 2015 (2011 misses by a third): k = geometric mean of the earlier lows' k
+    cyc = lows[1:]
+    wf = []
+    for i in range(1, len(cyc)):
+        for key, scale, nm in [('k', base, 'ERFM'), ('mvrv', RP, 'RP')]:
+            k_prev = float(np.exp(np.mean(np.log([r[key] for r in cyc[:i]]))))
+            wf.append({'low': cyc[i]['label'], 'model': nm,
+                       'err': cyc[i]['price'] / (k_prev * float(scale.loc[cyc[i]['date']])) - 1})
+
+    # zone episodes since 'from': close under zone * floor, gaps <= 90 days merged
+    since = px.index >= pd.Timestamp(cfg['from'])
+    inzone = (px < cfg['zone'] * E) & since
+    days = inzone[inzone].index
+    eps = []
+    if len(days):
+        a = p = days[0]
+        for t in days[1:]:
+            if (t - p).days > 90:
+                eps.append((a, p)); a = t
+            p = t
+        eps.append((a, p))
+    low_ts = [pd.Timestamp(r['date']) for r in lows + [crash]]
+    ep = []
+    for a, b in eps:
+        nxt = px.loc[a:].iloc[:365]
+        ep.append({'start': a.strftime('%b %Y'), 'low': any(a <= t <= b for t in low_ts), 'live': b == px.index[-1],
+                   'days': int(inzone.loc[a:b].sum()), 'min': float((px.loc[a:b] / E.loc[a:b]).min()),
+                   'after': float(nxt.min() / px.loc[a] - 1)})
+
+    # the floor sinks in a bear: peak -> low, and from the first close under realized price to the low (2015-2022)
+    drift = []
+    for top, r in zip(cfg['tops'][1:], cyc):
+        seg = slice(pd.Timestamp(top), pd.Timestamp(r['date']))
+        below = (px < RP).loc[seg]
+        fb = below[below].index[0] if below.any() else None
+        drift.append({'peak': float(E.loc[seg].iloc[-1] / E.loc[seg].max() - 1),
+                      'after': None if fb is None else float(E.loc[seg].iloc[-1] / E.loc[fb] - 1)})
+    d_after = [x['after'] for x in drift if x['after'] is not None]
+    below_now = (px < RP).loc[cfg['cycle_top']:]
+    fb_now = below_now[below_now].index[0] if below_now.any() else None
+    box = None
+    if fb_now is not None and d_after:
+        e0 = float(E.loc[fb_now])
+        box = {'from': fb_now.strftime('%Y-%m-%d'), 'lo': e0 * (1 + min(d_after)), 'hi': e0 * (1 + max(d_after))}
+
+    # today: a fresher close from the dashboard's price feed, against the latest floor
+    last_t, price_now = px.index[-1], float(px.iloc[-1])
+    if close_fallback is not None and len(close_fallback) and close_fallback.index[-1] > last_t:
+        last_t, price_now = close_fallback.index[-1], float(close_fallback.iloc[-1])
+    e_now, rp_now = float(E.iloc[-1]), float(RP.iloc[-1])
+    status = {'price': price_now, 'date': last_t.strftime('%Y-%m-%d'), 'floor': e_now, 'rp': rp_now,
+              'vs_floor': price_now / e_now - 1, 'vs_rp': price_now / rp_now - 1, 'zone_hi': cfg['zone'] * e_now,
+              'in_zone': price_now < cfg['zone'] * e_now, 'run_low': run_low, 'cycle_top': cfg['cycle_top'][:7],
+              'box': box, 'cm_date': px.index[-1].strftime('%Y-%m-%d'),
+              'zone_label': f"floor {usd(e_now)}, BTC {price_now / e_now:.2f}x"}
+
+    s = px.index >= pd.Timestamp(cfg['from'])
+    data = [[t.strftime('%Y-%m-%d'), sig(p), sig(e), sig(r)] for t, p, e, r in zip(px.index[s], px[s], E[s], RP[s])]
+    if last_t > px.index[-1]:
+        data.append([last_t.strftime('%Y-%m-%d'), sig(price_now), sig(e_now), sig(rp_now)])
+
+    rat = lambda r: f"{r['label'][-4:]} {r['ratio']:.2f}&times;"
+    wfs = lambda nm: ', '.join(f"{w['low'][-4:]} {pct(w['err'])}" for w in wf if w['model'] == nm)
+    done = [e for e in ep if not e['live']]
+    false = [e for e in done if not e['low']]
+    k_now = cfg['k'] * float(cm['supply'].iloc[-1]) / cfg['max_supply']
+    note = (f"Blue line: {cfg['k']} &times; realized cap &divide; 21 million, shaded up to "
+            f"{cfg['zone'] - 1:.0%} above it (realized cap = market cap &divide; MVRV, Coin Metrics). Dashed: realized "
+            "price, realized cap &divide; coins issued. The post defines ERFM as 0.85 &times; (realized cap &minus; "
+            "cumulative USD transfer volume) &divide; 21M; taken literally the volume sum (about $15T on blockchain.com's "
+            "estimate) is 14&times; realized cap and the line has been negative since 2010. The post's ~$40k today "
+            "matches the line without that term, so that is what is drawn (BT0123). Dividing by 21M rather than by the "
+            "coins issued makes the line a rising share of realized price: "
+            + ', '.join(f"{r['label'][-4:]} {cfg['k'] * r['sply']:.2f}" for r in lows[1:])
+            + f", today {k_now:.2f}. Closes at the cycle lows: " + ', '.join(rat(r) for r in lows[1:])
+            + f"; the Mar 2020 crash {crash['ratio']:.2f}&times;"
+            + (f" (wick {crash['wick_ratio']:.2f}&times;)" if crash['wick_ratio'] else '')
+            + f"; but {rat(lows[0])}. Realized price at the same lows: "
+            + ', '.join(f"{r['label'][-4:]} {r['mvrv']:.2f}&times;" for r in lows[1:])
+            + f". Fitted only on the lows before it (from 2015), the line missed the next low by {wfs('ERFM')} (low vs "
+            f"line); a realized-price floor fitted the same way by {wfs('RP')}. BTC closed inside the shaded zone on "
+            f"{inzone.sum() / since.sum():.1%} of days since {cfg['from'][:4]}, in {len(ep)} episodes: "
+            f"{sum(e['low'] for e in done)} at cycle lows"
+            + (', ' + ', '.join(f"{e['start']} ({e['days']} d, {e['min']:.2f}&times;, then {pct(e['after'])})" for e in false) if false else '')
+            + (', and now' if any(e['live'] for e in ep) else '')
+            + ". The floor itself sinks in a bear as coins re-price lower: "
+            f"{pct(max(x['peak'] for x in drift))} to {pct(min(x['peak'] for x in drift))} from its peak to the low"
+            + (f", {pct(max(d_after))} to {pct(min(d_after))} after the first close under realized price (2015&ndash;2022)" if d_after else '')
+            + ("; the box right of today applies that to the floor on " + pd.Timestamp(box['from']).strftime('%d %b %Y') if box else '')
+            + ". Three cycle lows, one fitted constant and the 21M choice, which is what makes 2015 fit: in-sample. "
+            f"The running cycle is the first test &mdash; {cfg['source']} &mdash; refreshes daily &mdash; an idea, not a "
+            "validated signal")
+    return {'kind': 'erfm', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'data': data,
+            'lows': lows + [crash, run_low], 'zone': cfg['zone'], 'from': cfg['from'], 'status': status,
+            'zoom_from': (pd.Timestamp(cfg['cycle_top']) - pd.Timedelta(days=90)).strftime('%Y-%m-%d')}
+
+
 IDEA_JS = r"""
 let ideaChart = null;
 let showingIdeas = false;
@@ -1375,6 +1546,7 @@ function renderIdea() {
   else if (idea.kind === 'bci') renderBciIdea(idea);
   else if (idea.kind === 'cyclelows') renderCycleLowsIdea(idea);
   else if (idea.kind === 'cycleyears') renderCycleYearsIdea(idea);
+  else if (idea.kind === 'erfm') renderErfmIdea(idea);
   else renderPlanIdea(idea);
   ideaChart.resize();
 }
@@ -1506,6 +1678,108 @@ function renderCycleLowsIdea(IDEA) {
        markLine: {silent: true, symbol: 'none', label: {show: false},
                   lineStyle: {color: vsColor(st.vs_line), type: 'dotted', width: 1.5},
                   data: [[{coord: [st.height, st.price]}, {coord: [st.height, st.line]}]]}}
+    ]
+  }, true);
+}
+function renderErfmIdea(IDEA) {
+  // top: full history, BTC, the floor line (0.85 x realized cap / 21M) with its zone, realized price dashed, lows as
+  // dots with date and price only. Bottom: the running cycle, with the drifted-floor box right of today.
+  // Numbers live in the note and the status bar (Chris 2026-12-02)
+  const st = IDEA.status, D = IDEA.data, Z = IDEA.zone, rl = st.run_low, box = st.box;
+  const narrow = ideaChart.getWidth() < 900;
+  const RED = '#ff5252', BLUE = '#4a9eff', BTC = '#f7931a', UP = '#00e676';
+  const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M'
+    : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K' : '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+  const pct = v => (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(Math.abs(v) < 0.095 ? 1 : 0) + '%';
+  const vsColor = v => v >= 0 ? UP : RED;
+  const ms = s => new Date(s + 'T00:00:00Z').getTime();
+  const tNow = ms(st.date), tEnd = tNow + 210 * 864e5, tZoom = ms(IDEA.zoom_from);
+  const runIsNow = rl.date === st.date;
+  document.getElementById('idea-status').innerHTML = `
+    <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
+    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${usd(st.price)}</span></div>
+    <div class="info-item"><span class="info-label">Floor today </span><span class="info-value" style="color:#82b1ff">${usd(st.floor)}</span> <span style="color:${vsColor(st.vs_floor)}">BTC ${pct(st.vs_floor)}</span></div>
+    <div class="info-item"><span class="info-label">Zone to ${usd(st.zone_hi)} </span><span class="info-value" style="color:${st.in_zone ? '#ffcc80' : '#888'}">${st.in_zone ? 'BTC inside' : 'BTC above'}</span></div>
+    <div class="info-item"><span class="info-label">Realized price </span><span class="info-value">${usd(st.rp)}</span> <span style="color:${vsColor(st.vs_rp)}">BTC ${pct(st.vs_rp)}</span></div>${box ? `
+    <div class="info-item"><span class="info-label">Floor after a typical bear drift </span><span class="info-value" style="color:#82b1ff">${usd(box.lo)}–${usd(box.hi)}</span></div>` : ''}
+    <div class="info-item"><span class="info-label">Low so far (since the ${st.cycle_top} top) </span><span class="info-value">${usd(rl.price)}</span><span class="info-label"> ${rl.date} &middot; ${rl.ratio.toFixed(2)}&times; floor</span></div>
+    <div class="info-item"><span class="info-label">${st.date}</span></div>`;
+
+  const fs = narrow ? 10 : 12, lh = narrow ? 13 : 16;
+  const DZ = D.filter(p => ms(p[0]) >= tZoom);
+  const zLo = Math.min(...DZ.map(p => Math.min(p[1], p[2])), box ? box.lo : Infinity) * 0.9;
+  const zHi = Math.max(...DZ.map(p => Math.max(p[1], p[3]))) * 1.1;
+  const zoneSeries = (pts, ax) => ({
+    type: 'custom', silent: true, z: 1, clip: true, xAxisIndex: ax, yAxisIndex: ax, data: [[pts[0][0], pts[0][1]]],
+    renderItem: (params, api) => params.dataIndex ? null : {
+      type: 'polygon',
+      shape: {points: pts.map(p => api.coord([p[0], p[2]])).concat(pts.slice().reverse().map(p => api.coord([p[0], p[1]])))},
+      style: {fill: 'rgba(74,158,255,0.16)', stroke: 'rgba(74,158,255,0.25)', lineWidth: 1}}
+  });
+  const zp = rows => rows.map(p => [ms(p[0]), p[2], p[2] * Z]);
+  const lines = (data, ax) => [
+    {name: 'Realized price', type: 'line', data: data, encode: {x: 0, y: 3}, showSymbol: false, silent: true, z: 2,
+     xAxisIndex: ax, yAxisIndex: ax, lineStyle: {color: '#9e9e9e', width: 1, type: 'dashed', opacity: 0.8}},
+    {name: 'BTC', type: 'line', data: data, encode: {x: 0, y: 1}, showSymbol: false, z: 3,
+     xAxisIndex: ax, yAxisIndex: ax, lineStyle: {color: BTC, width: ax ? 1.6 : 1.2, opacity: 0.85}},
+    {name: 'Floor', type: 'line', data: data, encode: {x: 0, y: 2}, showSymbol: false, silent: true, z: 4,
+     xAxisIndex: ax, yAxisIndex: ax, lineStyle: {color: BLUE, width: 2.5}}];
+  const lowData = IDEA.lows.filter(l => !(l.kind === 'running' && runIsNow)).map(l => ({
+    value: [ms(l.date), l.price], symbolSize: l.kind === 'crash' ? (narrow ? 8 : 11) : (narrow ? 10 : 14),
+    itemStyle: l.kind === 'crash' ? {color: '#0a0a0f', borderColor: RED, borderWidth: 2} : {color: RED, borderColor: '#fff', borderWidth: 2},
+    label: {show: l.kind !== 'running', formatter: l.label + '\n' + usd(l.price)}}));
+  const nowLabel = (runIsNow ? 'low so far, ' : 'now ') + usd(st.price) + '\n' + (1 + st.vs_floor).toFixed(2) + '× floor';
+  const yTop = [1, 10, 100, 1e3, 1e4, 1e5];
+  const yZoom = [20e3, 30e3, 40e3, 50e3, 60e3, 80e3, 100e3, 120e3, 150e3].filter(v => v >= zLo && v <= zHi);
+  const yLab = v => v >= 1e3 ? '$' + v / 1e3 + 'k' : '$' + v;
+  const xLab = v => String(new Date(v).getUTCFullYear());
+  const mLab = v => { const d = new Date(v); return d.toLocaleString('en-US', {month: 'short', timeZone: 'UTC'}) + " '" + String(d.getUTCFullYear()).slice(2); };
+  ideaChart.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    graphic: [],
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {type: 'cross', label: {formatter: p => p.axisDimension === 'x' ? new Date(p.value).toISOString().slice(0, 10) : usd(p.value)}},
+      backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
+      formatter: params => {
+        const p = params.find(q => q.seriesName === 'BTC');
+        if (!p) return '';
+        const [d, v, e, r] = p.data;
+        return `${d}<br>BTC ${usd(v)}<br>Floor ${usd(e)} (BTC ${(v / e).toFixed(2)}&times;)<br>Realized price ${usd(r)}`;
+      }
+    },
+    grid: [{left: narrow ? 48 : 70, right: narrow ? 14 : 40, top: 24, height: '56%'},
+           {left: narrow ? 48 : 70, right: narrow ? 14 : 40, top: '66%', bottom: narrow ? 28 : 34}],
+    xAxis: [{type: 'time', gridIndex: 0, min: ms(IDEA.from), max: tEnd, axisLine: {lineStyle: {color: '#333'}}, splitLine: {show: false},
+             axisLabel: {color: '#888', formatter: xLab, hideOverlap: true}},
+            {type: 'time', gridIndex: 1, min: tZoom, max: tEnd, axisLine: {lineStyle: {color: '#333'}}, splitLine: {show: false},
+             axisLabel: {color: '#888', formatter: mLab, hideOverlap: true}}],
+    yAxis: [{type: 'log', gridIndex: 0, min: 0.5, max: 3e5, axisTick: {customValues: yTop},
+             axisLabel: {color: '#888', customValues: yTop, formatter: yLab}, splitLine: {lineStyle: {color: '#1a1a2e'}}},
+            {type: 'log', gridIndex: 1, min: zLo, max: zHi, axisTick: {customValues: yZoom},
+             axisLabel: {color: '#888', customValues: yZoom, formatter: yLab}, splitLine: {lineStyle: {color: '#1a1a2e'}}}],
+    series: [
+      zoneSeries(zp(D.filter((p, i) => i % 3 === 0 || i === D.length - 1)), 0),
+      ...lines(D, 0),
+      {name: 'Lows', type: 'scatter', z: 6, silent: true, data: lowData,
+       label: {position: 'bottom', distance: 8, color: '#e0e0e0', fontSize: fs, lineHeight: lh}},
+      {name: 'Now', type: 'scatter', z: 7, symbolSize: narrow ? 7 : 9, silent: true, data: [[tNow, st.price]],
+       itemStyle: {color: '#fff'}},
+      zoneSeries(zp(DZ), 1),
+      ...lines(DZ, 1).map(s => s.name !== 'Floor' || !box ? s : Object.assign(s, {markArea: {silent: true,
+        label: {show: true, position: 'bottom', distance: 6, color: '#82b1ff', fontSize: fs, formatter: usd(box.lo) + '–' + usd(box.hi)},
+        data: [[{coord: [tNow + 12 * 864e5, box.lo], itemStyle: {color: 'rgba(74,158,255,0.14)', borderColor: 'rgba(130,177,255,0.8)', borderWidth: 1, borderType: 'dashed'}},
+                {coord: [tEnd - 12 * 864e5, box.hi]}]]}})),
+      {name: 'Low so far', type: 'scatter', z: 6, silent: true, xAxisIndex: 1, yAxisIndex: 1,
+       data: runIsNow ? [] : [{value: [ms(rl.date), rl.price]}], symbolSize: narrow ? 10 : 14,
+       itemStyle: {color: RED, borderColor: '#fff', borderWidth: 2},
+       label: {show: true, position: 'bottom', distance: 8, color: '#e0e0e0', fontSize: fs, lineHeight: lh,
+               formatter: 'low so far\n' + usd(rl.price)}},
+      {name: 'Now', type: 'scatter', z: 7, silent: true, xAxisIndex: 1, yAxisIndex: 1, data: [[tNow, st.price]],
+       symbolSize: runIsNow ? (narrow ? 10 : 14) : (narrow ? 7 : 9),
+       itemStyle: runIsNow ? {color: RED, borderColor: '#fff', borderWidth: 2} : {color: '#fff'},
+       label: {show: true, position: 'right', distance: 10, color: '#fff', fontSize: fs, lineHeight: lh, formatter: nowLabel}}
     ]
   }, true);
 }
@@ -2691,7 +2965,7 @@ if __name__ == '__main__':
         btc_weekly = None
         print(f"  idea: weekly candles failed ({e})")
     for builder in (build_idea_cycle_plan, build_idea_log_channel, build_idea_halving_cycles, build_idea_bci,
-                    build_idea_cycle_lows, build_idea_cycle_years):
+                    build_idea_cycle_lows, build_idea_cycle_years, build_idea_erfm):
         try:
             idea = builder(btc_close, wk=btc_weekly)
             if idea:
