@@ -1510,6 +1510,190 @@ def build_idea_erfm(close_fallback=None, cfg=IDEA_ERFM, wk=None, cm=None):
             'zoom_from': (pd.Timestamp(cfg['cycle_top']) - pd.Timedelta(days=90)).strftime('%Y-%m-%d')}
 
 
+# Idea 8: a "macro cycle roadmap" in two-year blocks to 2042 (transcribed from a shared chart, 2026-12-06), set
+# against what happened and against the halving clock of the Cycle Lows idea. Test: BT0124. The chart's own price
+# axis is not a log scale and its plotted path does not match its labels, so only the blocks and targets are used.
+
+IDEA_ROADMAP = {
+    'title': 'BTC Macro Cycle Roadmap',
+    'source': 'transcribed from a shared chart, 2026-12-06',
+    # (first year, last year, kind, label, price target) as given in the chart
+    'blocks': [(2019, 2020, 'acc', 'Accumulation', None), (2021, 2022, 'up', 'Uptrend', None),
+               (2023, 2024, 'peak', 'Peak', (100e3, 100e3)), (2025, 2026, 'bear', 'Bear', None),
+               (2027, 2028, 'acc', 'Accumulation', None), (2029, 2030, 'up', 'Uptrend', None),
+               (2031, 2032, 'peak', 'Peak', (300e3, 500e3)), (2033, 2034, 'bear', 'Bear', None),
+               (2035, 2037, 'acc', 'Accumulation', None), (2038, 2039, 'up', 'Uptrend', None),
+               (2040, 2042, 'peak', 'Peak', (1e6, 1e6))],
+}
+
+
+def build_idea_roadmap(close_fallback=None, cfg=IDEA_ROADMAP, wk=None, heights=None):
+    if close_fallback is None or not len(close_fallback):
+        return None
+    px = close_fallback.astype(float).sort_index()
+    px = px[~px.index.duplicated(keep='last')]
+    hd = heights if heights is not None else fetch_block_heights()
+    cl = build_idea_cycle_lows(px, heights=hd)
+    if not cl:
+        return None
+    HALV = 210000
+    rate = float((hd.iloc[-1] - hd.iloc[-366]) / 365)
+    last_d, last_h = hd.index[-1], float(hd.iloc[-1])
+    d_at = lambda h: (hd.index[min(int(np.searchsorted(hd.values, h)), len(hd) - 1)] if h <= last_h
+                      else last_d + pd.Timedelta(days=(h - last_h) / rate))
+    h_at = lambda d: float(hd.asof(d)) if d <= last_d else last_h + rate * (d - last_d).days
+    line = lambda h: 10 ** (cl['fit']['a'] + cl['fit']['s'] * np.log10(h))
+    blocks = cfg['blocks']
+    t0, t_end = pd.Timestamp(f"{blocks[0][0]}-01-01"), pd.Timestamp(f"{blocks[-1][1] + 1}-01-01")
+    block_of = lambda y: next((b for b in blocks if b[0] <= y <= b[1]), None)
+    phase = lambda y: ['Bear', 'Pre-Bull', '1st Bull', '2nd Bull'][(y - 2014) % 4]
+    today = px.index[-1]
+    fmt = lambda d: pd.Timestamp(d).strftime('%Y-%m-%d')
+    usd = lambda v: f"${v / 1e6:g}M" if v >= 1e6 else f"${v / 1e3:,.0f}K" if v >= 1e4 else f"${v:,.0f}"
+    pct = lambda v: f"{v:+.0%}".replace('-', '&minus;')
+    tname = lambda b: f"{b[0]}&ndash;{str(b[1])[2:]}"
+
+    # what happened: calendar-year signs, turning points, the targets of past peak blocks (BT0124)
+    years = []
+    for y in range(blocks[0][0], today.year + 1):
+        prev, cur = px.loc[:f'{y - 1}-12-31'], px.loc[f'{y}-01-01':f'{y}-12-31']
+        r = float(cur.iloc[-1] / prev.iloc[-1] - 1)
+        b = block_of(y)
+        years.append({'year': y, 'ret': r, 'rm': bool(r < 0 if b[2] == 'bear' else r > 0),
+                      'ck': bool(r < 0 if phase(y) == 'Bear' else r > 0), 'label': b[3], 'phase': phase(y)})
+    events = []
+    for kind, lst in (('top', cl['tops']), ('low', cl['lows'])):
+        for e in lst:
+            d = pd.Timestamp(e['date'])
+            if d < t0:
+                continue
+            b = block_of(d.year)
+            events.append({'kind': kind, 'date': fmt(d), 'price': float(e['price']), 'label': d.strftime('%b %Y'),
+                           'provisional': bool(e.get('provisional')), 'block': tname(b) + ' ' + b[3],
+                           'rm': (b[2] == 'peak') if kind == 'top' else (b[2] in ('bear', 'acc')),
+                           'ck': (phase(d.year) == '2nd Bull') if kind == 'top' else (phase(d.year) in ('Bear', 'Pre-Bull'))})
+    events.sort(key=lambda e: e['date'])
+    reached = []
+    for b in blocks:
+        if b[4] and b[0] <= today.year:
+            seg = px.loc[f'{b[0]}-01-01':f'{b[1]}-12-31']
+            hit = seg[seg >= b[4][0]]
+            reached.append({'block': tname(b), 'target': b[4][0], 'first': fmt(hit.index[0]) if len(hit) else None,
+                            'left': int((pd.Timestamp(f'{b[1]}-12-31') - hit.index[0]).days) if len(hit) else None,
+                            'max': float(seg.max()), 'max_date': fmt(seg.idxmax())})
+    in_block = lambda e, kinds: [x for x in events if x['kind'] == e and block_of(pd.Timestamp(x['date']).year)[2] in kinds]
+    up_dd = {}
+    for b in blocks:
+        if b[2] == 'up' and b[1] <= today.year:
+            seg = px.loc[f'{b[0]}-01-01':f'{b[1]}-12-31']
+            up_dd[tname(b)] = float((seg / seg.cummax() - 1).min())
+
+    # halving clock: the Cycle Lows idea's windows (past ones walk-forward), then later halvings from all offsets
+    win = []
+    for w in cl['windows']:
+        a_, b_ = d_at(w['lo']), d_at(w['hi'])
+        if b_ >= t0:
+            win.append({'kind': w['kind'], 'from': fmt(a_), 'to': fmt(b_), 'future': bool(w['next'] or w.get('running'))})
+    offs_top = [t['h'] - (t['h'] // HALV) * HALV for t in cl['tops'] if t['h'] >= HALV]
+    offs_low = [((lw['h'] // HALV + 1) * HALV - lw['h']) for lw in cl['lows']]
+    k_top = int(cl['tops'][-1]['h'] // HALV) + 2
+    k_low = int(cl['lows'][-1]['h'] // HALV) + 3
+    for k in range(k_top, 12):
+        a_, b_ = d_at(k * HALV + min(offs_top)), d_at(k * HALV + max(offs_top))
+        if a_ < t_end:
+            win.append({'kind': 'top', 'from': fmt(a_), 'to': fmt(b_), 'future': True})
+    for k in range(k_low, 12):
+        a_, b_ = d_at(k * HALV - max(offs_low)), d_at(k * HALV - min(offs_low))
+        if a_ < t_end:
+            win.append({'kind': 'low', 'from': fmt(a_), 'to': fmt(b_), 'future': True})
+    halvings = [fmt(d_at(k * HALV)) for k in range(3, 12) if t0 <= d_at(k * HALV) < t_end]
+    fut_tops = [w for w in win if w['kind'] == 'top' and pd.Timestamp(w['from']) > today]
+    fut_lows = [w for w in win if w['kind'] == 'low' and pd.Timestamp(w['to']) > today]
+
+    def clock_in(b, kind):
+        b0, b1 = pd.Timestamp(f'{b[0]}-01-01'), pd.Timestamp(f'{b[1]}-12-31')
+        return [w for w in win if w['kind'] == kind and pd.Timestamp(w['from']) <= b1 and pd.Timestamp(w['to']) >= b0]
+    # where the clock contradicts a future block: a top or low inside an uptrend, a top inside accumulation, a peak
+    # without a clock top (then its low windows); agreements: a peak block holding a clock top
+    clash = lambda b: ([] if b[2] == 'peak' and clock_in(b, 'top') else
+                       [(k, clock_in(b, k)) for k in {'up': ('top', 'low'), 'acc': ('top',), 'peak': ('low',)}.get(b[2], ())
+                        if clock_in(b, k)])
+    agree = lambda b: b[2] == 'peak' and clock_in(b, 'top')
+    span = lambda w: (f"{pd.Timestamp(w['from']):%b}&ndash;{pd.Timestamp(w['to']):%b %Y}"
+                      if pd.Timestamp(w['from']).year == pd.Timestamp(w['to']).year
+                      else f"{pd.Timestamp(w['from']):%b %Y}&ndash;{pd.Timestamp(w['to']):%b %Y}")
+    targets = []
+    for b in blocks:
+        if b[4]:
+            mid = pd.Timestamp(f'{b[0]}-01-01') + (pd.Timestamp(f'{b[1]}-12-31') - pd.Timestamp(f'{b[0]}-01-01')) / 2
+            ln = float(line(h_at(mid)))
+            targets.append({'block': tname(b), 'lo': b[4][0], 'hi': b[4][1], 'line': ln, 'm_lo': b[4][0] / ln, 'm_hi': b[4][1] / ln,
+                            'future': b[0] > today.year})
+    mults = [t['price'] / line(t['h']) for t in cl['tops']]
+
+    # series: daily closes from the first block, the cycle-low line monthly to the end
+    s = px.loc[t0:]
+    price = [[fmt(d), round(float(p), 0)] for d, p in s.items()]
+    lpts = [[fmt(d), round(float(line(h_at(d))))] for d in pd.date_range(t0, t_end, freq='MS')]
+    b_now = block_of(today.year)
+    b_next = blocks[blocks.index(b_now) + 1] if blocks.index(b_now) + 1 < len(blocks) else None
+    pk_next = next((b for b in blocks if b[2] == 'peak' and b[0] > today.year), None)
+    top_band = cl['status'].get('top_band')
+    clk = cl['status']
+    status = {'price': float(px.iloc[-1]), 'date': fmt(today),
+              'rm_now': f"{b_now[3]} {tname(b_now)}", 'rm_kind': b_now[2],
+              'rm_next': None if not b_next else f"{b_next[3]} {tname(b_next)}",
+              'rm_peak': None if not pk_next else f"{tname(pk_next)} &middot; {usd(pk_next[4][0])}" + ('' if pk_next[4][0] == pk_next[4][1] else f"&ndash;{usd(pk_next[4][1])}"),
+              'ck_now': f"{phase(today.year)} year", 'low_window': clk.get('low_window'),
+              'in_low_window': clk.get('in_low_window'), 'top_window': clk.get('top_window'), 'top_band': top_band,
+              'zone_label': f"roadmap {b_now[3]} / clock {phase(today.year)}"}
+
+    yr_miss = lambda key: ', '.join(f"{y['year']} {pct(y['ret'])} as {y['label'] if key == 'rm' else y['phase']}" for y in years if not y[key])
+    ev_txt = lambda key: f"{sum(e[key] for e in events)}/{len(events)}"
+    tops_off = in_block('top', ('up', 'bear', 'acc'))
+    lows_off = in_block('low', ('up', 'peak'))
+    t_past = [r for r in reached if r['first']]
+    peak_fut = [b for b in blocks if b[2] == 'peak' and b[0] > today.year]
+    note = ("Background: the chart's blocks (green accumulation, blue uptrend, violet peak with its price target, red "
+            "bear). Orange: BTC daily close; triangles and dots: cycle tops and lows (highest close between lows, as in "
+            "the Cycle Lows idea). Strip below: the halving clock (BT0118), amber top windows "
+            f"{min(offs_top) / 1e3:.0f}&ndash;{max(offs_top) / 1e3:.0f}k blocks after a halving, red low windows "
+            f"{min(offs_low) / 1e3:.0f}&ndash;{max(offs_low) / 1e3:.0f}k blocks before the next (past ones walk-forward, "
+            f"later ones at today's {rate:.0f} blocks a day); dotted: halvings. Blue dashed: the cycle-low line. "
+            f"So far (BT0124): calendar years by sign, the roadmap {sum(y['rm'] for y in years)}/{len(years)} "
+            f"(miss: {yr_miss('rm') or 'none'}), the halving clock {sum(y['ck'] for y in years)}/{len(years)} "
+            f"(miss: {yr_miss('ck') or 'none'}). Turning points in a block of the right kind: roadmap {ev_txt('rm')}, "
+            f"clock {ev_txt('ck')}"
+            + (": " + '; '.join([f"the {e['label']} top ({usd(e['price'])}) falls in its {e['block']} block" for e in tops_off]
+                               + [f"the {e['label']} low in its {e['block']} block" for e in lows_off]) if tops_off or lows_off else '')
+            + (''.join(f"; the {k} uptrend held a {pct(v)} drawdown" for k, v in up_dd.items() if v < -0.5))
+            + '. ' + ' '.join(f"The {usd(r['target'])} target was first closed above on {r['first']}, "
+                              f"{r['left']} days before its block ended." for r in t_past)
+            + " Ahead, the peaks come every eight to nine years (" + ', '.join(tname(b) for b in blocks if b[2] == 'peak')
+            + ") although the chart says four: "
+            + '; '.join(f"the {tname(b)} {b[3].lower()} holds the clock's " + ' and '.join(f"{k} window {span(w)}" for k, ws in clash(b) for w in ws)
+                        for b in blocks if b[0] > today.year and clash(b))
+            + ''.join(f"; they agree on the {tname(b)} peak (clock top {span(clock_in(b, 'top')[0])})"
+                      for b in blocks if b[0] > today.year and agree(b))
+            + (f". Next clock top {span(fut_tops[0])}" + (f", top band {usd(top_band[0])}&ndash;{usd(top_band[1])} (BT0119)" if top_band else '') if fut_tops else '')
+            + ". Levels against the cycle-low line at mid-block: "
+            + ', '.join(f"{t['block']} {usd(t['lo'])}" + ('' if t['lo'] == t['hi'] else f"&ndash;{usd(t['hi'])}")
+                        + f" = {t['m_lo']:.1f}" + ('' if t['lo'] == t['hi'] else f"&ndash;{t['m_hi']:.1f}") + "&times; the line"
+                        for t in targets)
+            + " (past tops: " + ' &rarr; '.join(f'{x:.0f}&times;' if x >= 10 else f'{x:.1f}&times;' for x in mults)
+            + "): the roadmap assumes slower growth than the line, which BT0120 found probably too steep long-run. "
+            "The chart's own price axis is not a log scale (74 to 149 pixels per decade) and its peak markers sit at about "
+            "$30K, $120K and $480K on it, so only its labels are used here. Its date is unknown: drawn after Oct 2025, the "
+            f"past half is hindsight &mdash; {cfg['source']} &mdash; refreshes daily &mdash; an idea, not a validated signal")
+    return {'kind': 'roadmap', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'price': price,
+            'line': lpts, 'blocks': [{'y0': b[0], 'y1': b[1], 'kind': b[2], 'label': b[3],
+                                      'target': list(b[4]) if b[4] else None} for b in blocks],
+            'events': events, 'windows': win, 'halvings': halvings, 'targets': targets,
+            'top_band': None if not (top_band and fut_tops) else {'from': fut_tops[0]['from'], 'to': fut_tops[0]['to'],
+                                                                  'lo': top_band[0], 'hi': top_band[1]},
+            'x_range': [fmt(t0), fmt(t_end)], 'status': status}
+
+
 IDEA_JS = r"""
 let ideaChart = null;
 let showingIdeas = false;
@@ -1547,6 +1731,7 @@ function renderIdea() {
   else if (idea.kind === 'cyclelows') renderCycleLowsIdea(idea);
   else if (idea.kind === 'cycleyears') renderCycleYearsIdea(idea);
   else if (idea.kind === 'erfm') renderErfmIdea(idea);
+  else if (idea.kind === 'roadmap') renderRoadmapIdea(idea);
   else renderPlanIdea(idea);
   ideaChart.resize();
 }
@@ -1780,6 +1965,113 @@ function renderErfmIdea(IDEA) {
        symbolSize: runIsNow ? (narrow ? 10 : 14) : (narrow ? 7 : 9),
        itemStyle: runIsNow ? {color: RED, borderColor: '#fff', borderWidth: 2} : {color: '#fff'},
        label: {show: true, position: 'right', distance: 10, color: '#fff', fontSize: fs, lineHeight: lh, formatter: nowLabel}}
+    ]
+  }, true);
+}
+function renderRoadmapIdea(IDEA) {
+  // the chart's blocks as background, BTC with its tops and lows, the targets, the cycle-low line; a strip below with
+  // the halving clock's windows. Text in the plot: block names, prices and dates only (Chris 2026-12-02)
+  const st = IDEA.status;
+  const narrow = ideaChart.getWidth() < 900;
+  const RED = '#ff5252', BLUE = '#4a9eff', BTC = '#f7931a', AMB = '#ffb74d', VIO = '#b388ff';
+  const usd = v => v >= 1e6 ? '$' + +(v / 1e6).toFixed(2) + 'M'
+    : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K' : '$' + v.toFixed(0);
+  const ms = s => new Date(s + 'T00:00:00Z').getTime();
+  const yms = y => ms(y + '-01-01');
+  const [xs, xe] = IDEA.x_range.map(ms);
+  const TINT = {acc: 'rgba(0,200,83,0.10)', up: 'rgba(74,158,255,0.10)', peak: 'rgba(179,136,255,0.14)', bear: 'rgba(255,82,82,0.12)'};
+  const INK = {acc: '#69f0ae', up: '#82b1ff', peak: VIO, bear: '#ff8a80'};
+  const SHORT = {Accumulation: 'Accum.', Uptrend: 'Up', Peak: 'Peak', Bear: 'Bear'};
+  document.getElementById('idea-status').innerHTML = `
+    <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
+    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${usd(st.price)}</span></div>
+    <div class="info-item"><span class="info-label">Roadmap now </span><span class="info-value" style="color:${INK[st.rm_kind]}">${st.rm_now}</span>${st.rm_next ? `<span class="info-label"> &middot; next ${st.rm_next}</span>` : ''}</div>${st.rm_peak ? `
+    <div class="info-item"><span class="info-label">Roadmap next peak </span><span class="info-value" style="color:${VIO}">${st.rm_peak}</span></div>` : ''}
+    <div class="info-item"><span class="info-label">Halving clock now </span><span class="info-value">${st.ck_now}</span>${st.low_window ? `<span class="info-label"> &middot; low window ${st.low_window}</span>${st.in_low_window ? ' <span style="color:#ffcc80">inside</span>' : ''}` : ''}</div>${st.top_window ? `
+    <div class="info-item"><span class="info-label">Next clock top </span><span class="info-value" style="color:#ffcc80">${st.top_window}${st.top_band ? ' &middot; ' + usd(st.top_band[0]) + '–' + usd(st.top_band[1]) : ''}</span></div>` : ''}
+    <div class="info-item"><span class="info-label">${st.date}</span></div>`;
+
+  const fs = narrow ? 9 : 11, lh = narrow ? 12 : 15;
+  const blockAreas = IDEA.blocks.map(b => [
+    {xAxis: yms(b.y0), itemStyle: {color: TINT[b.kind], borderColor: 'rgba(255,255,255,0.06)', borderWidth: 1},
+     label: {show: true, position: 'insideTop', distance: 6, color: INK[b.kind], fontSize: fs,
+             formatter: narrow ? SHORT[b.label] : b.label}},
+    {xAxis: yms(b.y1 + 1)}]);
+  const tgt = IDEA.blocks.filter(b => b.target);
+  const tgtLines = tgt.filter(b => b.target[0] === b.target[1]).map(b => [
+    {coord: [yms(b.y0), b.target[0]], label: {formatter: usd(b.target[0])}}, {coord: [yms(b.y1 + 1), b.target[0]]}]);
+  const tgtAreas = tgt.filter(b => b.target[0] !== b.target[1]).map(b => [
+    {coord: [yms(b.y0), b.target[0]], itemStyle: {color: 'rgba(179,136,255,0.22)', borderColor: VIO, borderWidth: 1.5},
+     label: {show: true, position: 'top', color: VIO, fontSize: fs, formatter: usd(b.target[0]) + '–' + usd(b.target[1])}},
+    {coord: [yms(b.y1 + 1), b.target[1]]}]);
+  const TB = IDEA.top_band;
+  if (TB) tgtAreas.push([
+    {coord: [ms(TB.from), TB.lo], itemStyle: {color: 'rgba(255,183,77,0.16)', borderColor: 'rgba(255,183,77,0.8)', borderWidth: 1, borderType: 'dashed'},
+     label: {show: true, position: 'bottom', color: '#ffcc80', fontSize: fs, formatter: usd(TB.lo) + '–' + usd(TB.hi)}},
+    {coord: [ms(TB.to), TB.hi]}]);
+  const ev = k => IDEA.events.filter(e => e.kind === k).map(e => ({
+    value: [ms(e.date), e.price],
+    label: {formatter: e.label + '\n' + usd(e.price) + (e.provisional ? '\nlow so far' : '')}}));
+  const winAreas = IDEA.windows.map(w => [
+    {xAxis: ms(w.from), itemStyle: {color: w.kind === 'low' ? `rgba(255,82,82,${w.future ? 0.45 : 0.3})` : `rgba(255,183,77,${w.future ? 0.5 : 0.35})`,
+                                    borderColor: w.future ? (w.kind === 'low' ? RED : AMB) : 'rgba(0,0,0,0)', borderWidth: w.future ? 1 : 0, borderType: 'dashed'}},
+    {xAxis: ms(w.to) + 864e5}]);
+  const halv = IDEA.halvings.map(d => ({xAxis: ms(d)}));
+  const tNow = ms(st.date);
+  const yTicks = [3e3, 1e4, 3e4, 1e5, 3e5, 1e6, 3e6];
+  const left = narrow ? 46 : 64, right = narrow ? 12 : 36;
+  ideaChart.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    graphic: [{type: 'text', left: 6, bottom: narrow ? 38 : 44, silent: true,
+               style: {text: 'clock', fill: '#777', fontSize: 10}}],
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {type: 'cross', label: {formatter: p => p.axisDimension === 'x' ? new Date(p.value).toISOString().slice(0, 10) : usd(p.value)}},
+      backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
+      formatter: params => {
+        const p = params.find(q => q.seriesName === 'BTC');
+        const l = params.find(q => q.seriesName === 'Cycle-low line');
+        if (!p && !l) return '';
+        const d = (p || l).data[0];
+        const y = +d.slice(0, 4), b = IDEA.blocks.find(b => b.y0 <= y && y <= b.y1);
+        return `${d}${b ? ' &middot; roadmap ' + b.label + (b.target ? ' ' + usd(b.target[0]) + (b.target[1] !== b.target[0] ? '–' + usd(b.target[1]) : '') : '') : ''}`
+          + (p ? `<br>BTC ${usd(p.data[1])}` : '') + (l ? `<br>Cycle-low line ${usd(l.data[1])}` : '');
+      }
+    },
+    grid: [{left: left, right: right, top: 30, bottom: narrow ? 70 : 82},
+           {left: left, right: right, height: narrow ? 14 : 18, bottom: narrow ? 34 : 40}],
+    xAxis: [{type: 'time', gridIndex: 0, min: xs, max: xe, axisLabel: {show: false}, axisTick: {show: false},
+             axisLine: {lineStyle: {color: '#333'}}, splitLine: {show: false}},
+            {type: 'time', gridIndex: 1, min: xs, max: xe, axisLine: {lineStyle: {color: '#333'}}, splitLine: {show: false},
+             axisLabel: {color: '#888', hideOverlap: true, formatter: v => String(new Date(v).getUTCFullYear())}}],
+    yAxis: [{type: 'log', gridIndex: 0, min: 2e3, max: 4e6, axisTick: {customValues: yTicks},
+             axisLabel: {color: '#888', customValues: yTicks, formatter: v => usd(v).replace('.0K', 'K')},
+             splitLine: {lineStyle: {color: '#1a1a2e'}}},
+            {type: 'value', gridIndex: 1, min: 0, max: 1, show: false}],
+    series: [
+      {name: 'Cycle-low line', type: 'line', data: IDEA.line.map(p => [ms(p[0]), p[1]]), showSymbol: false, z: 2,
+       lineStyle: {color: BLUE, width: 1.5, type: 'dashed', opacity: 0.8},
+       markArea: {silent: true, data: blockAreas.concat(tgtAreas)},
+       markLine: {silent: true, symbol: 'none',
+                  data: tgtLines.concat(IDEA.halvings.map(d => ({xAxis: ms(d), label: {show: false},
+                                                                 lineStyle: {color: '#5a5a6e', type: 'dotted', width: 1}}))),
+                  lineStyle: {color: VIO, width: 2.5, type: 'solid'},
+                  label: {show: true, position: 'insideEndTop', color: VIO, fontSize: fs}}},
+      {name: 'BTC', type: 'line', data: IDEA.price.map(p => [ms(p[0]), p[1]]), showSymbol: false, z: 3,
+       lineStyle: {color: BTC, width: 1.3}},
+      {name: 'Tops', type: 'scatter', z: 5, silent: true, symbol: 'triangle', symbolSize: narrow ? 9 : 12, data: ev('top'),
+       itemStyle: {color: AMB, borderColor: '#0a0a0f', borderWidth: 1},
+       label: {show: true, position: 'top', distance: 6, color: '#ffcc80', fontSize: fs, lineHeight: lh}},
+      {name: 'Lows', type: 'scatter', z: 5, silent: true, symbolSize: narrow ? 9 : 12, data: ev('low'),
+       itemStyle: {color: RED, borderColor: '#fff', borderWidth: 2},
+       label: {show: true, position: 'bottom', distance: 6, color: '#e0e0e0', fontSize: fs, lineHeight: lh}},
+      {name: 'Now', type: 'scatter', z: 6, silent: true, symbolSize: narrow ? 6 : 8, data: [[tNow, st.price]], itemStyle: {color: '#fff'}},
+      {name: 'Clock', type: 'line', xAxisIndex: 1, yAxisIndex: 1, data: [[xs, 0.5]], showSymbol: false, silent: true,
+       lineStyle: {opacity: 0},
+       markArea: {silent: true, data: winAreas},
+       markLine: {silent: true, symbol: 'none', label: {show: false}, data: halv.concat([{xAxis: tNow, lineStyle: {color: '#fff', type: 'solid', width: 1}}]),
+                  lineStyle: {color: '#8a8a9a', type: 'dotted', width: 1}}}
     ]
   }, true);
 }
@@ -2965,7 +3257,8 @@ if __name__ == '__main__':
         btc_weekly = None
         print(f"  idea: weekly candles failed ({e})")
     for builder in (build_idea_cycle_plan, build_idea_log_channel, build_idea_halving_cycles, build_idea_bci,
-                    build_idea_cycle_lows, build_idea_cycle_years, build_idea_erfm):
+                    build_idea_cycle_lows, build_idea_cycle_years, build_idea_erfm,
+                    build_idea_roadmap):
         try:
             idea = builder(btc_close, wk=btc_weekly)
             if idea:
