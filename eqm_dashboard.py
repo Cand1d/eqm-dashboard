@@ -1510,6 +1510,137 @@ def build_idea_erfm(close_fallback=None, cfg=IDEA_ERFM, wk=None, cm=None):
             'zoom_from': (pd.Timestamp(cfg['cycle_top']) - pd.Timedelta(days=90)).strftime('%Y-%m-%d')}
 
 
+# Idea: a "Price-to-Volatility" percentile (rebuilt from a shared chart without source or formula, 2026-12-12).
+# The chart's gridlines are in-sample quantiles of a raw number, and its line is matched about equally well by two
+# builds (BT0126): the log gap of price to its 2,000-day average over the standard deviation of the log price in
+# that window (drawn here: trailing data only, no fit), and the gap to an expanding log-log trend over two-year
+# return volatility. Rank correlation with the digitized chart 0.94, mean gap 7.6 percentile points, same colour
+# band on 72% of days. Bands are ranks over the whole chart, as in the original; the note scores what followed
+# with the rank as it stood on each day. BT0126: a cycle gauge that moves with the EQM risk (rank corr 0.85), red
+# months before the tops, the long window does the work and the volatility term adds nothing.
+
+IDEA_PRICE_VOL = {
+    'title': 'BTC Price-to-Volatility',
+    'source': 'rebuilt from a shared chart, 2026-12-12',
+    'window': 2000,                    # days, for both the average and the standard deviation of the log close
+    'min_history': 200,
+    'display_start': '2011-11-11',     # where the chart starts
+    'real_time_from': '2015-01-01',    # forward returns are scored from here, on the rank as seen at the time
+    'bands': [(25, 'blue'), (50, 'green'), (75, 'yellow'), (95, 'orange'), (100, 'red')],
+    'extreme': (5, 95),                # episodes under / over these real-time percentiles
+}
+
+
+def _late_ideas(close, wk, builders):
+    """Ideas registered below the main list in __main__, one line each, built with the same guard."""
+    out = []
+    for builder in builders:
+        try:
+            idea = builder(close, wk=wk)
+            if idea:
+                out.append(idea)
+                print(f"  Idea '{idea['title']}': ${idea['status']['price']:,.0f} | {idea['status']['zone_label']}")
+        except Exception as e:
+            print(f"  idea build failed ({builder.__name__}: {e}) — idea omitted")
+    return out
+
+
+def build_idea_price_vol(close_fallback=None, cfg=IDEA_PRICE_VOL, wk=None):
+    if close_fallback is None or not len(close_fallback):
+        return None
+    px = close_fallback.astype(float).sort_index()
+    px = px[~px.index.duplicated(keep='last')]
+    px = px.reindex(pd.date_range(px.index[0], px.index[-1], freq='D')).ffill()
+    n, mp = cfg['window'], cfg['min_history']
+    lp = np.log(px)
+    z_all = ((lp - np.log(px.rolling(n, min_periods=mp).mean())) / lp.rolling(n, min_periods=mp).std()).dropna()
+    z = z_all.loc[pd.Timestamp(cfg['display_start']):]
+    if len(z) < 1500:
+        return None
+    cuts = [b for b, _ in cfg['bands']]
+    names = [c for _, c in cfg['bands']]
+    q = [float(z.quantile(c / 100)) for c in cuts[:-1]]             # the gridlines: quantiles over the whole chart
+    pct = z.rank(pct=True) * 100                                    # as in the chart: a rank with hindsight
+    band_of = lambda p: int(np.searchsorted(cuts[:-1], p, side='right'))
+    band = pct.map(band_of)
+    a = z_all.values                                                # the rank as it stood on each day
+    rt = pd.Series([float(np.mean(a[:i + 1] <= a[i])) * 100 for i in range(len(a))], index=z_all.index)
+
+    # what followed, by band, on the real-time rank (BT0126 B1)
+    rts = rt.loc[pd.Timestamp(cfg['real_time_from']):]
+    f365 = (lp.shift(-365) - lp).reindex(rts.index)
+    rb = rts.map(band_of)
+    after = []
+    for i in range(len(cuts)):
+        x = f365[(rb == i) & f365.notna()]
+        after.append({'band': names[i], 'mean': float(np.expm1(x.mean())) if len(x) else None,
+                      'up': float((x > 0).mean()) if len(x) else None, 'n': int(len(x))})
+
+    # episodes under / over the extremes on the real-time rank, days less than 180 apart merged (BT0126 B2)
+    def episodes(flag, low):
+        eps = []
+        for d in flag.index[flag.values]:
+            if eps and (d - eps[-1][-1]).days < 180:
+                eps[-1].append(d)
+            else:
+                eps.append([d])
+        out = []
+        for ep in eps:
+            d0 = ep[0]
+            w = px.loc[d0:d0 + pd.Timedelta(days=365)]
+            ext = w.idxmin() if low else w.idxmax()
+            out.append({'first': d0.strftime('%Y-%m-%d'), 'price': float(px.loc[d0]), 'days': len(ep),
+                        'move': float(w.loc[ext] / px.loc[d0] - 1), 'move_days': int((ext - d0).days),
+                        'done': bool(d0 + pd.Timedelta(days=365) <= px.index[-1])})
+        return out
+    lo_thr, hi_thr = cfg['extreme']
+    ep_lo, ep_hi = episodes(rts < lo_thr, True), episodes(rts > hi_thr, False)
+
+    today = z.index[-1]
+    b_now = int(band.iloc[-1])
+    same = (band == b_now).values[::-1]
+    streak = int(np.argmin(same)) if not same.all() else len(same)
+    since = z.index[len(z) - streak]
+    lower = z.iloc[:-1][z.iloc[:-1] <= z.iloc[-1]]
+    labels = ['under 25', '25 to 50', '50 to 75', '75 to 95', 'over 95']
+    status = {'price': float(px.iloc[-1]), 'date': today.strftime('%Y-%m-%d'), 'pct': float(pct.iloc[-1]),
+              'pct_rt': float(rt.iloc[-1]), 'z': float(z.iloc[-1]), 'band': names[b_now], 'band_label': labels[b_now],
+              'since': since.strftime('%Y-%m-%d'), 'days_in_band': streak,
+              'last_as_low': lower.index[-1].strftime('%Y-%m-%d') if len(lower) else None,
+              'days_lower': int(len(lower)), 'days_total': int(len(z)),
+              'zone_label': f"{pct.iloc[-1]:.1f}th percentile ({labels[b_now]})"}
+
+    pc = lambda v: f"{v:+.0%}".replace('-', '&minus;')
+    sw = {'blue': '#4a9eff', 'green': '#00e676', 'yellow': '#ffd54f', 'orange': '#ff9800', 'red': '#ff5252'}
+    after_txt = ', '.join(f"<span style=\"color:{sw[r['band']]}\">{lb}</span> {pc(r['mean'])} / {r['up']:.0%}"
+                          for r, lb in zip(after, labels) if r['n'])
+    hi_txt = '; '.join(f"{e['first'][:7]} at ${e['price']:,.0f}, then {pc(e['move'])} to the highest close {e['move_days']} days later"
+                       for e in ep_hi)
+    lo_txt = '; '.join(f"{e['first'][:7]} at ${e['price']:,.0f}, then {pc(e['move'])} to the lowest close "
+                       + (f"{e['move_days']} days later" if e['done'] else 'so far') for e in ep_lo)
+    note = ("The chart came without a formula, so this is a rebuild: the log of BTC's close over its "
+            f"{n:,}-day average, divided by the standard deviation of the log close over the same {n:,} days. "
+            "Lines and colours are that number's 25/50/75/95% quantiles over the whole chart, as in the original, so a "
+            f"percentile here is a rank with hindsight; ranked only against its own past, today reads {rt.iloc[-1]:.1f}. "
+            "Against the original (BT0126): rank correlation 0.94, mean gap 7.6 percentile points, same colour on 72% of "
+            "days, same highest (Dec 2017) and lowest (Dec 2026) reading; a second build, the gap to a fitted trend over "
+            "two-year volatility, fits as well, and the picture cannot tell them apart. What followed, by the colour "
+            f"seen at the time (from {cfg['real_time_from'][:4]}; mean 365-day return / share of days that ended higher): "
+            f"{after_txt}. It marks a zone, not the turn. Over {hi_thr}, first days: {hi_txt or 'none'}. Under {lo_thr}: "
+            f"{lo_txt or 'none'}; the 2018 low only reached 20. Three cycles: a signal shifted by a year or more does "
+            "as well in about one try in five. The long window does the work (with one or two years the sorting is "
+            "gone) and the volatility term adds nothing over the plain gap to trend. It moves with the EQM risk (rank "
+            f"correlation 0.85) and against Conditions Tightness (&minus;0.57) &mdash; {cfg['source']} &mdash; "
+            "refreshes daily &mdash; an idea, not a validated signal")
+    r3 = lambda v: round(float(v), 3)
+    data = [[d.strftime('%Y-%m-%d'), r3(zv), round(float(p), 1), round(float(pr), 2 if pr < 100 else 0), int(b)]
+            for d, zv, p, pr, b in zip(z.index, z.values, pct.values, px.reindex(z.index).values, band.values)]
+    return {'kind': 'pricevol', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'data': data,
+            'lines': [{'pct': c, 'z': r3(v)} for c, v in zip(cuts[:-1], q)], 'bands': names,
+            'z_range': [r3(z.min()), r3(z.max())], 'after': after, 'episodes': {'low': ep_lo, 'high': ep_hi},
+            'status': status}
+
+
 # Idea 8: a "macro cycle roadmap" in two-year blocks to 2042 (transcribed from a shared chart, 2026-12-06), set
 # against what happened and against the halving clock of the Cycle Lows idea. Test: BT0124. The chart's own price
 # axis is not a log scale and its plotted path does not match its labels, so only the blocks and targets are used.
@@ -1731,6 +1862,7 @@ function renderIdea() {
   else if (idea.kind === 'cyclelows') renderCycleLowsIdea(idea);
   else if (idea.kind === 'cycleyears') renderCycleYearsIdea(idea);
   else if (idea.kind === 'erfm') renderErfmIdea(idea);
+  else if (idea.kind === 'pricevol') renderPriceVolIdea(idea);
   else if (idea.kind === 'roadmap') renderRoadmapIdea(idea);
   else renderPlanIdea(idea);
   ideaChart.resize();
@@ -1863,6 +1995,89 @@ function renderCycleLowsIdea(IDEA) {
        markLine: {silent: true, symbol: 'none', label: {show: false},
                   lineStyle: {color: vsColor(st.vs_line), type: 'dotted', width: 1.5},
                   data: [[{coord: [st.height, st.price]}, {coord: [st.height, st.line]}]]}}
+    ]
+  }, true);
+}
+function renderPriceVolIdea(IDEA) {
+  // top: the rebuilt price-to-volatility number, coloured by its percentile band, with the quantile lines of the
+  // shared chart; bottom: BTC in the same colours. Text in the plot: the line labels and today's reading only
+  // (Chris 2026-12-02); the evidence is in the note
+  const st = IDEA.status, D = IDEA.data;
+  const narrow = ideaChart.getWidth() < 900;
+  const COL = {blue: '#4a9eff', green: '#00e676', yellow: '#ffd54f', orange: '#ff9800', red: '#ff5252'};
+  const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M'
+    : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K' : '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+  const ms = s => new Date(s + 'T00:00:00Z').getTime();
+  const ord = v => v.toFixed(1) + 'th percentile';
+  document.getElementById('idea-status').innerHTML = `
+    <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
+    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${usd(st.price)}</span></div>
+    <div class="info-item"><span class="info-label">Now </span><span class="info-value" style="color:${COL[st.band]}">${ord(st.pct)}</span><span class="info-label"> &middot; ${st.band_label} since ${st.since}</span></div>
+    <div class="info-item"><span class="info-label">Ranked against its own past </span><span class="info-value">${st.pct_rt.toFixed(1)}</span></div>
+    <div class="info-item"><span class="info-label">${st.days_lower ? 'Lower on ' + st.days_lower + ' of ' + st.days_total.toLocaleString('en-US') + ' days, last ' + st.last_as_low : 'Lowest reading of the chart'}</span></div>
+    <div class="info-item"><span class="info-label">${st.date}</span></div>`;
+
+  const fs = narrow ? 10 : 12;
+  const T = D.map(p => ms(p[0]));
+  const t0 = T[0], tNow = T[T.length - 1], t1 = tNow + 150 * 864e5;
+  const [zLo, zHi] = IDEA.z_range;
+  const pad = (zHi - zLo) * 0.04;
+  const zPieces = IDEA.bands.map((b, i) => {
+    const p = {color: COL[b]};
+    if (i > 0) p.gte = IDEA.lines[i - 1].z;
+    if (i < IDEA.lines.length) p.lt = IDEA.lines[i].z;
+    return p;
+  });
+  // BTC in the band colours: one line per band, each running one point into the next band so the pieces join
+  const btcLines = IDEA.bands.map((b, i) => ({
+    name: 'BTC', type: 'line', xAxisIndex: 1, yAxisIndex: 1, showSymbol: false, z: 3, silent: true,
+    lineStyle: {width: 1.4, color: COL[b]}, itemStyle: {color: COL[b]},
+    data: D.map((p, k) => [T[k], p[4] === i || (k > 0 && D[k - 1][4] === i) ? p[3] : null])}));
+  const edge = {lineStyle: {color: '#3a3a4a', type: 'dotted', width: 1}};
+  const qLines = IDEA.lines.map(l => ({yAxis: l.z, label: {formatter: String(l.pct)}}))
+    .concat([Object.assign({yAxis: zLo, label: {formatter: '0'}}, edge), Object.assign({yAxis: zHi, label: {formatter: '100'}}, edge)]);
+  const yTicks = [1, 10, 100, 1e3, 1e4, 1e5];
+  const yLab = v => v >= 1e3 ? '$' + v / 1e3 + 'k' : '$' + v;
+  const left = narrow ? 48 : 70, right = narrow ? 30 : 56;
+  ideaChart.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    graphic: [],
+    visualMap: [{show: false, type: 'piecewise', seriesIndex: 0, dimension: 1, pieces: zPieces}],
+    axisPointer: {link: [{xAxisIndex: 'all'}]},
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {type: 'cross', label: {formatter: p => p.axisDimension === 'x' ? new Date(p.value).toISOString().slice(0, 10) : (p.value > 30 ? usd(p.value) : p.value.toFixed(2))}},
+      backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
+      formatter: params => {
+        const p = params.find(q => q.seriesName === 'Price-to-volatility');
+        if (!p) return '';
+        const r = D[p.dataIndex];
+        return `${r[0]}<br>BTC ${usd(r[3])}<br><span style="color:${COL[IDEA.bands[r[4]]]}">${ord(r[2])}</span> &middot; reading ${r[1].toFixed(2)}`;
+      }
+    },
+    grid: [{left: left, right: right, top: 20, height: '58%'},
+           {left: left, right: right, top: '68%', bottom: narrow ? 28 : 34}],
+    xAxis: [{type: 'time', gridIndex: 0, min: t0, max: t1, axisLabel: {show: false}, axisTick: {show: false},
+             axisLine: {show: false}, splitLine: {show: false}},
+            {type: 'time', gridIndex: 1, min: t0, max: t1, axisLine: {lineStyle: {color: '#333'}}, splitLine: {show: false},
+             // ticks sit on local-time year starts: read the year half a day in, so it is right in any time zone
+             axisLabel: {color: '#888', hideOverlap: true, formatter: v => String(new Date(v + 432e5).getUTCFullYear())}}],
+    yAxis: [{type: 'value', gridIndex: 0, min: zLo - pad, max: zHi + pad, axisLabel: {show: false}, axisTick: {show: false},
+             axisLine: {show: false}, splitLine: {show: false}},
+            {type: 'log', gridIndex: 1, min: 1, max: 3e5, axisTick: {customValues: yTicks},
+             axisLabel: {color: '#888', customValues: yTicks, formatter: yLab}, splitLine: {lineStyle: {color: '#1a1a2e'}}}],
+    series: [
+      {name: 'Price-to-volatility', type: 'line', data: D.map((p, i) => [T[i], p[1]]), showSymbol: false, z: 3,
+       lineStyle: {width: 1.6},
+       markLine: {silent: true, symbol: 'none', data: qLines, lineStyle: {color: '#5a5a6e', type: 'solid', width: 1},
+                  label: {show: true, position: 'end', color: '#aaa', fontSize: fs, distance: 6}}},
+      ...btcLines,
+      {name: 'Now', type: 'scatter', silent: true, z: 6, symbolSize: narrow ? 7 : 9, data: [[tNow, st.z]], itemStyle: {color: '#fff'},
+       label: {show: true, position: 'right', distance: 8, color: '#fff', fontSize: fs, formatter: st.pct.toFixed(1)}},
+      {name: 'Now', type: 'scatter', silent: true, z: 6, xAxisIndex: 1, yAxisIndex: 1, symbolSize: narrow ? 7 : 9,
+       data: [[tNow, st.price]], itemStyle: {color: '#fff'},
+       label: {show: true, position: 'right', distance: 8, color: '#fff', fontSize: fs, formatter: usd(st.price)}}
     ]
   }, true);
 }
@@ -3267,6 +3482,7 @@ if __name__ == '__main__':
                 print(f"  Idea '{idea['title']}': ${st['price']:,.0f} | {st['zone_label']}")
         except Exception as e:
             print(f"  idea build failed ({builder.__name__}: {e}) — idea omitted")
+    ideas += _late_ideas(btc_close, btc_weekly, (build_idea_price_vol,))   # one line per later idea
     html = build_html(all_results, pl_info, ideas)
     out = os.path.join(DIR, "eqm_dashboard.html")
     with open(out, 'w') as f:
