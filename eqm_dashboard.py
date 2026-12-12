@@ -2332,8 +2332,9 @@ function renderErfmIdea(IDEA) {
   const yTop = [1, 10, 100, 1e3, 1e4, 1e5];
   const yZoom = [20e3, 30e3, 40e3, 50e3, 60e3, 80e3, 100e3, 120e3, 150e3].filter(v => v >= zLo && v <= zHi);
   const yLab = v => v >= 1e3 ? '$' + v / 1e3 + 'k' : '$' + v;
-  const xLab = v => String(new Date(v).getUTCFullYear());
-  const mLab = v => { const d = new Date(v); return d.toLocaleString('en-US', {month: 'short', timeZone: 'UTC'}) + " '" + String(d.getUTCFullYear()).slice(2); };
+  // ticks sit on local-time year and month starts, so the labels are read in local time as well
+  const xLab = v => String(new Date(v).getFullYear());
+  const mLab = v => { const d = new Date(v); return d.toLocaleString('en-US', {month: 'short'}) + " '" + String(d.getFullYear()).slice(2); };
   ideaChart.setOption({
     backgroundColor: 'transparent',
     animation: false,
@@ -2459,7 +2460,8 @@ function renderRoadmapIdea(IDEA) {
     xAxis: [{type: 'time', gridIndex: 0, min: xs, max: xe, axisLabel: {show: false}, axisTick: {show: false},
              axisLine: {lineStyle: {color: '#333'}}, splitLine: {show: false}},
             {type: 'time', gridIndex: 1, min: xs, max: xe, axisLine: {lineStyle: {color: '#333'}}, splitLine: {show: false},
-             axisLabel: {color: '#888', hideOverlap: true, formatter: v => String(new Date(v).getUTCFullYear())}}],
+             // ticks sit on local-time year starts, so the label is read in local time as well
+             axisLabel: {color: '#888', hideOverlap: true, formatter: v => String(new Date(v).getFullYear())}}],
     yAxis: [{type: 'log', gridIndex: 0, min: 2e3, max: 4e6, axisTick: {customValues: yTicks},
              axisLabel: {color: '#888', customValues: yTicks, formatter: v => usd(v).replace('.0K', 'K')},
              splitLine: {lineStyle: {color: '#1a1a2e'}}},
