@@ -1694,6 +1694,205 @@ def build_idea_roadmap(close_fallback=None, cfg=IDEA_ROADMAP, wk=None, heights=N
             'x_range': [fmt(t0), fmt(t_end)], 'status': status}
 
 
+# Idea 9: the halving window as a trading rule (rebuilt from a shared chart, 2026-12-12). Three lines from the same
+# start: buy & hold; BTC held only from the month-end close 6 months before each halving to the month-end close 18
+# months after it; and the complement. In x out = buy & hold, so "the window beats buy & hold" says no more than
+# "BTC lost money outside the windows". BT0125 rebuilt the chart to ~2% and tested it: the rule was posted on
+# 2023-11-12 (three cycles known), the gain sits in the exit (18 months = the halving clock's top offset, BT0118),
+# and it is the same clock as the Halving Cycles and Four-Year Cycle ideas.
+
+IDEA_HALVING_WINDOW = {
+    'title': 'BTC Halving Window',
+    'source': 'rebuilt from a shared chart, 2026-12-12',
+    'before': 6, 'after': 18,           # months before / after each halving; switches on month-end closes
+    'published': '2023-11-12',          # first post of the rule: only the windows after it are out of sample
+    'bear_years': (2014, 2018, 2022, 2026, 2030, 2034),   # the Four-Year Cycle idea's Bear years
+    'anchor': '2012-11-28',             # the Halving Cycles idea's wave anchor (first halving)
+}
+
+
+def build_idea_halving_window(close_fallback=None, cfg=IDEA_HALVING_WINDOW, wk=None, heights=None):
+    if close_fallback is None or not len(close_fallback):
+        return None
+    px = close_fallback.astype(float).sort_index()
+    px = px[~px.index.duplicated(keep='last')]
+    px = px.reindex(pd.date_range(px.index[0], px.index[-1], freq='D')).ffill()
+    hd = heights if heights is not None else fetch_block_heights()
+    if hd is None or len(hd) < 400:
+        return None
+    HALV = 210000
+    rate = float((hd.iloc[-1] - hd.iloc[-366]) / 365)
+    last_d, last_h = hd.index[-1], float(hd.iloc[-1])
+    today = px.index[-1]
+
+    def h_at(dates):
+        dates = pd.DatetimeIndex(dates)
+        out = hd.reindex(dates).values.astype(float)
+        late = dates > last_d
+        out[late] = last_h + rate * (dates[late] - last_d).days
+        return out
+
+    def d_at(h):
+        if h <= last_h:
+            return hd.index[min(int(np.searchsorted(hd.values, h)), len(hd) - 1)]
+        return last_d + pd.Timedelta(days=(h - last_h) / rate)
+
+    now_h = float(h_at([today])[0])
+    n_done = int(now_h // HALV)
+    hv = [d_at(k * HALV).normalize() for k in range(1, n_done + 2)]       # the last one is an estimate
+    a, b = cfg['before'], cfg['after']
+    mend = lambda ts, k: (pd.Timestamp(ts).to_period('M') + k).to_timestamp(how='end').normalize()
+    wins_for = lambda a_, b_: [(mend(h, -a_), mend(h, b_)) for h in hv]
+    wins = wins_for(a, b)
+    S0 = wins[0][0]
+    span = px.loc[S0:]
+    if len(span) < 400:
+        return None
+    idx, r = span.index[1:], np.diff(np.log(span.values))
+    prev = idx - pd.Timedelta(days=1)                    # the close a day's position is set on
+
+    def position(ws):   # day t earns close(t-1) -> close(t): bought at the entry close, sold at the exit close
+        p = np.zeros(len(idx), bool)
+        for e, x in ws:
+            p |= (idx > e) & (idx <= x)
+        return p
+
+    def perf(mask=None):
+        rr = r if mask is None else np.where(mask, r, 0.0)
+        eq = np.exp(np.cumsum(rr))
+        s = np.expm1(rr)
+        return {'mult': float(eq[-1]), 'sharpe': float(s.mean() / s.std(ddof=1) * np.sqrt(365)),
+                'dd': float((eq / np.maximum.accumulate(np.r_[1.0, eq])[1:] - 1).min())}
+
+    ratio = lambda mask: float(np.exp(-r[~mask].sum()))   # rule / buy & hold = 1 / what the complement made
+    pos = position(wins)
+    start = float(span.iloc[0])
+    e_bh = start * np.exp(np.cumsum(r))
+    e_in = start * np.exp(np.cumsum(np.where(pos, r, 0.0)))
+    e_out = start * np.exp(np.cumsum(np.where(~pos, r, 0.0)))
+    p_bh, p_in, p_out = perf(), perf(pos), perf(~pos)
+
+    # per cycle: the window, the stretch after it, the last cycle low before the entry and the top inside (BT0125)
+    cl = build_idea_cycle_lows(px, heights=hd)
+    lows = cl['lows'] if cl else []
+    tops = cl['tops'] if cl else []
+    cycles = []
+    for k, (e, x) in enumerate(wins):
+        if e > today:
+            break
+        seg = px.loc[e:min(x, today)]
+        c = {'halving': hv[k].strftime('%Y-%m-%d'), 'entry': e.strftime('%Y-%m-%d'), 'exit': x.strftime('%Y-%m-%d'),
+             'in_mult': float(seg.iloc[-1] / seg.iloc[0]), 'in_dd': float((seg / seg.cummax() - 1).min()),
+             'in_done': bool(x <= today), 'out_mult': None, 'out_done': False, 'low_up': None, 'top_days': None,
+             'top_off': None, 'top_blocks': None}
+        if x < today:
+            nxt = wins[k + 1][0]
+            so = px.loc[x:min(nxt, today)]
+            c.update({'out_mult': float(so.iloc[-1] / so.iloc[0]), 'out_done': bool(nxt <= today)})
+        lw = [l for l in lows if pd.Timestamp(l['date']) < e]
+        if lw:
+            c['low_up'] = float(px.loc[e] / lw[-1]['price'] - 1)
+        tp = [t for t in tops if e <= pd.Timestamp(t['date']) <= x]
+        if tp and c['in_done']:
+            c.update({'top_days': int((x - pd.Timestamp(tp[-1]['date'])).days), 'top_off': float(px.loc[x] / tp[-1]['price'] - 1),
+                      'top_blocks': float(tp[-1]['h'] - (tp[-1]['h'] // HALV) * HALV)})
+        cycles.append(c)
+
+    # how fragile: other exits, other phases of a 24-month window in block time, the time since the rule was posted
+    by_exit = {b_: ratio(position(wins_for(a, b_))) for b_ in (12, 15, 18, 21, 24)}
+    hprev = h_at(prev)
+    shifts = np.arange(0, HALV, 2000)
+    ph = np.array([ratio(((hprev + HALV / 8 - s) % HALV) < HALV / 2) for s in shifts])
+    pub = pd.Timestamp(cfg['published'])
+    after = idx > pub
+    since = None
+    if after.sum() > 30:
+        since = {'bh': float(np.exp(r[after].sum())), 'rule': float(np.exp(r[after & pos].sum()))}
+    # the same clock elsewhere on the board, and a rule that only looks at price
+    anc = pd.Timestamp(cfg['anchor'])
+    kk = np.array([d.year - anc.year - (1 if (d.month, d.day) < (anc.month, anc.day) else 0) for d in prev])
+    pos_hc = np.isin(kk % 4, (3, 0))                      # Halving Cycles: blue and red phase years
+    pos_fy = ~np.isin(prev.year, cfg['bear_years'])       # Four-Year Cycle: every year but the Bear year
+    pos_tr = (px > px.rolling(200).mean()).reindex(prev).values.astype(bool)
+    others = {'hc': {'ratio': ratio(pos_hc), 'agree': float(np.mean(pos_hc == pos))},
+              'fy': {'ratio': ratio(pos_fy), 'agree': float(np.mean(pos_fy == pos))},
+              'trend': {'ratio': ratio(pos_tr), 'sharpe': perf(pos_tr)['sharpe']}}
+    evidence = {'cycles': cycles, 'by_exit': by_exit, 'phase_share': float(np.mean(ph > 1)), 'phase_best': bool(ph.argmax() == 0),
+                'since': since, 'others': others, 'bh': p_bh, 'in': p_in, 'out': p_out, 'ratio': ratio(pos)}
+
+    # series over block height: weekly closes plus every switch day and the last close
+    keep = pd.DatetimeIndex(sorted(set(pd.date_range(idx[0], idx[-1], freq='W-FRI')) | {idx[-1]}
+                                   | {d for w in wins for d in w if idx[0] <= d <= idx[-1]}))
+    at = idx.get_indexer(keep)
+    hh = h_at(keep)
+    r2 = lambda v: round(float(v), 2 if v < 100 else 0)
+    data = [[round(float(h_at([S0])[0])), r2(start), r2(start), r2(start), S0.strftime('%Y-%m-%d'), 0]]
+    data += [[round(float(h)), r2(e_bh[i]), r2(e_in[i]), r2(e_out[i]), d.strftime('%Y-%m-%d'), int(pos[i])]
+             for h, i, d in zip(hh, at, keep) if np.isfinite(h)]
+    win_js = [{'h0': round(float(h_at([e])[0])), 'h1': round(float(h_at([x])[0])), 'entry': e.strftime('%Y-%m-%d'),
+               'exit': x.strftime('%Y-%m-%d'), 'future': bool(e > today)} for e, x in wins]
+    halvings = [{'h': k * HALV, 'label': d_at(k * HALV).strftime('%b %Y'), 'est': k * HALV > last_h}
+                for k in range(1, n_done + 2)]
+    x_range = [round(float(h_at([S0])[0])) - 15000, win_js[-1]['h1'] + 25000]
+    years = [[yr, round(float(h))] for yr in range(2012, 2034, 2)
+             for h in h_at([pd.Timestamp(f'{yr}-01-01')]) if np.isfinite(h) and x_range[0] <= h <= x_range[1]]
+
+    cur = next((w for w in wins if w[0] <= today < w[1]), None)
+    nxt_w = next((w for w in wins if w[0] > today), None)
+    last_done = [w for w in wins if w[1] <= today]
+    since_d = cur[0] if cur else (last_done[-1][1] if last_done else S0)
+    switch_d = cur[1] if cur else (nxt_w[0] if nxt_w else None)
+    fmt = lambda d: pd.Timestamp(d).strftime('%Y-%m-%d')
+    status = {'price': float(px.iloc[-1]), 'date': fmt(today), 'height': round(now_h),
+              'state': 'in' if cur else 'out', 'since': fmt(since_d), 'btc_since': float(px.iloc[-1] / px.loc[since_d] - 1),
+              'switch': None if switch_d is None else fmt(switch_d), 'switch_est': bool(not cur),
+              'switch_days': None if switch_d is None else int((switch_d - today).days),
+              'next_halving': halvings[-1]['label'], 'start': start, 'start_date': fmt(S0),
+              'in': float(e_in[-1]), 'out': float(e_out[-1]), 'ratio': evidence['ratio'],
+              'zone_label': f"{'inside' if cur else 'outside'} the halving window since {since_d:%b %Y}, "
+                            f"rule {evidence['ratio']:.1f}x buy & hold"}
+
+    usd = lambda v: f"${v / 1e3:,.0f}K" if v >= 1e4 else f"${v:,.0f}" if v >= 100 else f"${v:.2f}"
+    pct = lambda v: f"{v:+.0%}".replace('-', '&minus;')
+    mx = lambda v: f"&times;{v:,.0f}" if v >= 10 else f"&times;{v:.1f}" if v >= 2 else f"&times;{v:.2f}"
+    done_in = [c for c in cycles if c['in_done']]
+    outs = [c for c in cycles if c['out_mult'] is not None]
+    sold = [c for c in done_in if c['top_days'] is not None]
+    note = (f"All three lines start at BTC's close on {fmt(S0)} ({usd(start)}). "
+            "<span style=\"color:#00e676\">Green</span> holds BTC only from the month-end close "
+            f"{a} months before each halving to the month-end close {b} months after it (shaded), "
+            "<span style=\"color:#ff5252\">red</span> only outside those windows, "
+            "<span style=\"color:#f7931a\">orange</span> is buy and hold. Green &times; red = buy and hold, so "
+            "&ldquo;the window beats buy and hold&rdquo; says no more than &ldquo;BTC lost money outside the windows&rdquo;: "
+            + ', '.join(mx(c['out_mult']) + ('' if c['out_done'] else ' so far') for c in outs) + " outside, "
+            + ', '.join(mx(c['in_mult']) + ('' if c['in_done'] else ' so far') for c in cycles) + " inside. "
+            f"Green stands at {evidence['ratio']:.1f}&times; buy and hold (Sharpe {p_in['sharpe']:.2f} against {p_bh['sharpe']:.2f}) "
+            "but is no smooth ride: the worst drawdown inside the windows was "
+            + '/'.join(pct(c['in_dd']) for c in cycles) + ". How much to trust it (BT0125): the rule was posted on "
+            f"{cfg['published']}, fitted to three cycles"
+            + ('' if not since else f"; since then buy and hold made {mx(since['bh'])}, the rule {mx(since['rule'])}, with one exit")
+            + ". The gain sits in the exit: with the entry fixed, selling "
+            + '/'.join(str(k) for k in by_exit) + " months after a halving gives "
+            + '/'.join(f"{v:.1f}" for v in by_exit.values()) + "&times; buy and hold, and a 24-month window in block time "
+            f"beats buy and hold from only {evidence['phase_share']:.0%} of its possible starting points"
+            + (", the chart's being the best of them" if evidence['phase_best'] else '')
+            + ". Those 18 months are the halving clock's top offset (Cycle Lows idea, BT0118)"
+            + ('' if not sold else ": the exits came " + '/'.join(str(c['top_days']) for c in sold) + " days after the cycle top, "
+               + '/'.join(f"{-c['top_off']:.0%}" for c in sold) + " below it")
+            + "; the entries came "
+            + '/'.join(pct(c['low_up']) for c in cycles if c['low_up'] is not None) + " above the last cycle low. "
+            f"It is the same clock as the other cycle ideas: its in/out state matches the blue and red phase years of "
+            f"Halving Cycles on {others['hc']['agree']:.0%} of days, and skipping only the Four-Year Cycle's Bear years "
+            f"gives {others['fy']['ratio']:.0f}&times; buy and hold (labels as much hindsight as this rule's); a price-only rule (close above the 200-day average) "
+            f"{others['trend']['ratio']:.1f}&times;. Next halving about {halvings[-1]['label']} at today's {rate:.0f} blocks a day"
+            + (f", next entry {fmt(nxt_w[0])}" if nxt_w else '')
+            + f" &mdash; no costs (two switches per cycle), cash earns nothing &mdash; block heights from blockchain.com "
+            f"&mdash; {cfg['source']} &mdash; refreshes daily &mdash; an idea, not a validated signal")
+    return {'kind': 'halvingwindow', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'data': data,
+            'windows': win_js, 'halvings': halvings, 'years': years, 'x_range': x_range, 'evidence': evidence,
+            'status': status}
+
+
 IDEA_JS = r"""
 let ideaChart = null;
 let showingIdeas = false;
@@ -1732,6 +1931,7 @@ function renderIdea() {
   else if (idea.kind === 'cycleyears') renderCycleYearsIdea(idea);
   else if (idea.kind === 'erfm') renderErfmIdea(idea);
   else if (idea.kind === 'roadmap') renderRoadmapIdea(idea);
+  else if (idea.kind === 'halvingwindow') renderHalvingWindowIdea(idea);
   else renderPlanIdea(idea);
   ideaChart.resize();
 }
@@ -2072,6 +2272,87 @@ function renderRoadmapIdea(IDEA) {
        markArea: {silent: true, data: winAreas},
        markLine: {silent: true, symbol: 'none', label: {show: false}, data: halv.concat([{xAxis: tNow, lineStyle: {color: '#fff', type: 'solid', width: 1}}]),
                   lineStyle: {color: '#8a8a9a', type: 'dotted', width: 1}}}
+    ]
+  }, true);
+}
+function renderHalvingWindowIdea(IDEA) {
+  // the shared chart's three lines over block height: buy & hold, held only inside the halving windows, held only
+  // outside them; windows shaded, halvings dotted. Text in the plot: end values and halving years only
+  // (Chris 2026-12-02); the evidence is in the note
+  const st = IDEA.status, D = IDEA.data;
+  const narrow = ideaChart.getWidth() < 900;
+  const RED = '#ff5252', BTC = '#f7931a', UP = '#00e676';
+  const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M'
+    : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K' : '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+  const pct = v => (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(Math.abs(v) < 0.095 ? 1 : 0) + '%';
+  const blocks = v => Math.round(v).toLocaleString('en-US');
+  const [x0, x1] = IDEA.x_range;
+  const inside = st.state === 'in';
+  document.getElementById('idea-status').innerHTML = `
+    <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
+    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${usd(st.price)}</span></div>
+    <div class="info-item"><span class="info-label">Now </span><span class="info-value" style="color:${inside ? UP : RED}">${inside ? 'inside' : 'outside'} the window</span><span class="info-label"> since ${st.since}</span> <span style="color:${st.btc_since >= 0 ? UP : RED}">BTC ${pct(st.btc_since)}</span></div>${st.switch ? `
+    <div class="info-item"><span class="info-label">${inside ? 'Exit ' : 'Next entry '}</span><span class="info-value">${st.switch}</span><span class="info-label"> in ${st.switch_days} days${inside ? '' : ' &middot; halving ~' + st.next_halving}</span></div>` : ''}
+    <div class="info-item"><span class="info-label">${usd(st.start)} since ${st.start_date.slice(0, 7)} </span><span class="info-value" style="color:${UP}">${usd(st.in)}</span><span class="info-label"> in the windows &middot; </span><span class="info-value" style="color:${BTC}">${usd(st.price)}</span><span class="info-label"> held &middot; </span><span class="info-value" style="color:${RED}">${usd(st.out)}</span><span class="info-label"> outside</span></div>
+    <div class="info-item"><span class="info-label">block ${blocks(st.height)} &middot; ${st.date}</span></div>`;
+
+  const fs = narrow ? 10 : 12;
+  const last = D[D.length - 1];
+  const areas = IDEA.windows.map(w => [
+    {xAxis: w.h0, itemStyle: {color: w.future ? 'rgba(0,230,118,0.04)' : 'rgba(0,230,118,0.09)',
+                              borderColor: w.future ? 'rgba(0,230,118,0.5)' : 'rgba(0,0,0,0)', borderWidth: w.future ? 1 : 0, borderType: 'dashed'}},
+    {xAxis: w.h1}]);
+  const halv = IDEA.halvings.map(hv => ({xAxis: hv.h, label: {formatter: 'halving ' + (hv.est ? '~' : '') + hv.label.slice(-4)}}));
+  const line = (name, col, color, width, z) => ({
+    name: name, type: 'line', data: D, encode: {x: 0, y: col}, showSymbol: false, z: z, lineStyle: {color: color, width: width},
+    itemStyle: {color: color}});
+  const endDot = (v, color, position) => ({
+    type: 'scatter', silent: true, z: 7, symbolSize: narrow ? 6 : 8, data: [[last[0], v]], itemStyle: {color: color},
+    label: {show: true, position: position, distance: 6, color: color, fontSize: fs, formatter: usd(v)}});
+  const yTicks = [1, 10, 100, 1e3, 1e4, 1e5, 1e6];
+  const yLab = v => v >= 1e6 ? '$' + v / 1e6 + 'M' : v >= 1e3 ? '$' + v / 1e3 + 'k' : '$' + v;
+  const xTicks = IDEA.halvings.map(hv => hv.h);
+  const yearOf = {};
+  IDEA.years.forEach(([y, h]) => { yearOf[h] = y; });
+  const yearTicks = IDEA.years.filter(y => !narrow || y[0] % 4 === 0).map(y => y[1]);
+  ideaChart.setOption({
+    backgroundColor: 'transparent',
+    animation: false,
+    graphic: [],
+    legend: {top: 2, left: 'center', selectedMode: false, itemWidth: 22, itemHeight: 3, icon: 'rect',
+             textStyle: {color: '#aaa', fontSize: fs}, data: ['Buy & hold', 'Inside the windows', 'Outside the windows']},
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: {type: 'cross', label: {formatter: p => p.axisDimension === 'x' ? blocks(p.value) : usd(p.value)}},
+      backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
+      formatter: params => {
+        const p = params.find(q => q.seriesName === 'Buy & hold');
+        if (!p) return '';
+        const [h, bh, vin, vout, d, s] = p.data;
+        return `${d} &middot; block ${blocks(h)} &middot; ${s ? 'inside' : 'outside'} the window<br>Buy &amp; hold ${usd(bh)}`
+          + `<br>Inside the windows ${usd(vin)}<br>Outside the windows ${usd(vout)}`;
+      }
+    },
+    grid: [{left: narrow ? 52 : 74, right: narrow ? 14 : 40, top: 52, bottom: narrow ? 44 : 52}],
+    xAxis: [
+      {type: 'value', min: x0, max: x1, position: 'bottom', name: 'block height', nameLocation: 'middle', nameGap: 26,
+       nameTextStyle: {color: '#666'}, axisLine: {lineStyle: {color: '#333'}}, splitLine: {show: false},
+       axisTick: {customValues: xTicks}, axisLabel: {color: '#888', customValues: xTicks, formatter: v => v / 1e3 + 'k'}},
+      {type: 'value', min: x0, max: x1, position: 'top', axisLine: {show: false}, splitLine: {show: false},
+       axisTick: {customValues: yearTicks, lineStyle: {color: '#333'}},
+       axisLabel: {color: '#666', customValues: yearTicks, formatter: v => String(yearOf[Math.round(v)] || '')}}
+    ],
+    yAxis: [{type: 'log', min: 0.2, max: 3e6, position: 'left',
+             axisTick: {customValues: yTicks}, axisLabel: {color: '#888', customValues: yTicks, formatter: yLab},
+             splitLine: {lineStyle: {color: '#1a1a2e'}}}],
+    series: [
+      Object.assign(line('Buy & hold', 1, BTC, 1.3, 3), {
+        markArea: {silent: true, data: areas},
+        markLine: {silent: true, symbol: 'none', data: halv, lineStyle: {color: '#5a5a6e', type: 'dotted', width: 1},
+                   label: {show: !narrow, position: 'insideEndTop', color: '#8a8a9a', fontSize: 10, distance: 4}}}),
+      line('Inside the windows', 2, UP, 2, 4),
+      line('Outside the windows', 3, RED, 2, 4),
+      endDot(last[2], UP, 'right'), endDot(last[1], '#fff', 'right'), endDot(last[3], RED, 'right')
     ]
   }, true);
 }
@@ -3258,7 +3539,7 @@ if __name__ == '__main__':
         print(f"  idea: weekly candles failed ({e})")
     for builder in (build_idea_cycle_plan, build_idea_log_channel, build_idea_halving_cycles, build_idea_bci,
                     build_idea_cycle_lows, build_idea_cycle_years, build_idea_erfm,
-                    build_idea_roadmap):
+                    build_idea_roadmap, build_idea_halving_window):
         try:
             idea = builder(btc_close, wk=btc_weekly)
             if idea:
