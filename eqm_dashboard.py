@@ -2061,8 +2061,8 @@ function renderPriceVolIdea(IDEA) {
     xAxis: [{type: 'time', gridIndex: 0, min: t0, max: t1, axisLabel: {show: false}, axisTick: {show: false},
              axisLine: {show: false}, splitLine: {show: false}},
             {type: 'time', gridIndex: 1, min: t0, max: t1, axisLine: {lineStyle: {color: '#333'}}, splitLine: {show: false},
-             // ticks sit on local-time year starts: read the year half a day in, so it is right in any time zone
-             axisLabel: {color: '#888', hideOverlap: true, formatter: v => String(new Date(v + 432e5).getUTCFullYear())}}],
+             // ticks sit on local-time year starts, so the label is read in local time as well
+             axisLabel: {color: '#888', hideOverlap: true, formatter: v => String(new Date(v).getFullYear())}}],
     yAxis: [{type: 'value', gridIndex: 0, min: zLo - pad, max: zHi + pad, axisLabel: {show: false}, axisTick: {show: false},
              axisLine: {show: false}, splitLine: {show: false}},
             {type: 'log', gridIndex: 1, min: 1, max: 3e5, axisTick: {customValues: yTicks},
