@@ -2024,6 +2024,91 @@ def build_idea_halving_window(close_fallback=None, cfg=IDEA_HALVING_WINDOW, wk=N
             'status': status}
 
 
+# Idea: "Livermore's speculative chart" on BTC (transcribed from a shared chart, 2026-12-15): monthly swings numbered
+# 1-7 between two straight lines on a LINEAR price axis, and the sketch's points 8-10 as a scenario. Test: BT0128.
+
+IDEA_LIVERMORE = {
+    'title': 'BTC Livermore Cylinder',
+    'source': 'transcribed from a shared chart, 2026-12-15',
+    'from': 2016, 'to': 2034,
+    'upper': (2017.00, 7.1e3, 2028.74, 167.0e3),     # x0, y0, x1, y1 as drawn
+    'lower': (2018.16, -5.4e3, 2031.07, 61.8e3),
+    'points': [('2', '2017-12-17', 'high'), ('3', '2018-12-15', 'low'), ('4', '2021-04-14', 'high'),
+               ('5', '2022-11-21', 'low'), ('6', '2025-10-06', 'high')],     # 7 = lowest low since 6, live
+    'scenario': [('7', 2026.91, 40.6e3), ('8', 2029.09, 211.3e3), ('9', 2031.24, 329.4e3), ('10', 2032.75, 366.6e3)],
+}
+
+
+def build_idea_livermore(close_fallback=None, cfg=IDEA_LIVERMORE, wk=None):
+    daily = None
+    try:
+        import yfinance as yf
+        raw = yf.download('BTC-USD', start=f"{cfg['from']}-01-01", progress=False)
+        if isinstance(raw.columns, pd.MultiIndex):
+            raw.columns = raw.columns.get_level_values(0)
+        raw.index = pd.to_datetime(raw.index).tz_localize(None)
+        raw = raw[['Open', 'High', 'Low', 'Close']].dropna()
+        daily = raw if len(raw) > 3000 else None
+    except Exception as e:
+        print(f"  idea: BTC OHLC fetch failed ({e})")
+    if daily is None:
+        if close_fallback is None or not len(close_fallback):
+            return None
+        c = close_fallback.astype(float).sort_index().loc[f"{cfg['from']}-01-01":]
+        o = c.shift(1).fillna(c)
+        daily = pd.DataFrame({'Open': o, 'High': np.maximum(o, c), 'Low': np.minimum(o, c), 'Close': c})
+    dec = lambda d: d.year + (d.dayofyear - 1) / 365.25
+    day = lambda t: (pd.Timestamp(f'{int(t)}-01-01') + pd.Timedelta(days=(t - int(t)) * 365.25)).strftime('%Y-%m-%d')
+    fmt = lambda d: pd.Timestamp(d).strftime('%Y-%m-%d')
+    line = lambda k: (lambda t, p=cfg[k]: p[1] + (p[3] - p[1]) * (t - p[0]) / (p[2] - p[0]))
+    up, lo = line('upper'), line('lower')
+    m = daily.resample('MS').agg({'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last'}).dropna()
+    r0 = lambda v: round(float(v), 0)
+    candles = [[fmt(d + pd.Timedelta(days=14)), r0(q.Open), r0(q.Close), r0(q.Low), r0(q.High)] for d, q in m.iterrows()]
+    points = []
+    for n, d, kind in cfg['points']:
+        s = daily.loc[pd.Timestamp(d) - pd.Timedelta(days=20):pd.Timestamp(d) + pd.Timedelta(days=20)]
+        s = s['High'] if kind == 'high' else s['Low']
+        i = s.idxmax() if kind == 'high' else s.idxmin()
+        points.append({'n': n, 'date': fmt(i), 'price': r0(s[i]), 'kind': kind})
+    since = daily.loc[pd.Timestamp(points[-1]['date']) + pd.Timedelta(days=1):]
+    i7 = since['Low'].idxmin()
+    points.append({'n': '7', 'date': fmt(i7), 'price': r0(since['Low'].min()), 'kind': 'low'})
+    today, price = daily.index[-1], float(daily['Close'].iloc[-1])
+    t = dec(today)
+    sc = [{'n': n, 'date': day(x), 'price': v} for n, x, v in cfg['scenario']]
+    xs, ys = [q[1] for q in cfg['scenario']], [q[2] for q in cfg['scenario']]
+    floor = float(lo(t))
+    under = daily['Close'].loc[pd.Timestamp(points[-2]['date']):]
+    broken = [d for d, c in under.items() if c < lo(dec(d))]
+    n8 = next((q for q in sc[1:] if pd.Timestamp(q['date']) > today), None)
+    status = {'price': price, 'date': fmt(today), 'floor': floor, 'vs_floor': price / floor - 1, 'low7': points[-1]['price'],
+              'low7_date': points[-1]['date'], 'broken': fmt(broken[0]) if broken else None,
+              'path': float(np.interp(t, xs, ys)) if t <= xs[-1] else None, 'next': n8,
+              'zone_label': f"{'under' if price < floor else 'over'} the cylinder's lower line ({price / floor - 1:+.0%})"}
+    pr = {q['n']: q['price'] for q in points}
+    pc = lambda v: f"{v:+.0%}".replace('-', '&minus;')
+    k = lambda v: f"${v / 1e3:,.0f}K"
+    note = ("White dashes: the shared chart's scenario, points 8 to 10 of a hand-drawn sketch attributed to Jesse Livermore "
+            "(original source not found). The sketch goes on: its points 11 to 15 are the fall back, which the shared chart leaves "
+            "out. <b>The widening is the linear axis</b>: in dollars the falls grow (" + ', '.join(k(pr[a] - pr[b]) for a, b in (('2', '3'), ('4', '5'), ('6', '7')))
+            + "), in percent they shrink (" + ', '.join(pc(pr[b] / pr[a] - 1) for a, b in (('2', '3'), ('4', '5'), ('6', '7')))
+            + "); switch to log and the cylinder narrows. The lower line fits point 7 only: it is below zero at "
+            "point 3 and runs about $4K above the low at point 5. The 2019 high and 2020 low are skipped. Test (BT0128): series "
+            "shuffled from BTC's own returns show rising swings that widen in dollars in 84% of the cases where highs and lows "
+            "rise, and the full pattern in 11%. In about 210 other markets, 90 such structures did no better than 213 rising "
+            "ones without the widening (after a year +14% against +10% log return, p 0.51; point 8 reached before a new low 52% "
+            "against 53%). Earlier calls from the same sketch: on 9 Oct 2025, three days after the top, another analyst had point 7 done and BTC "
+            "entering point 8, with $450&ndash;500K ahead; it has since fallen by more than half. On the board, the halving clock has its next top "
+            "in Jun&ndash;Oct 2029 ($204&ndash;319K) and a low between points 8 and 9 (Jul 2030 to Mar 2031), where this scenario "
+            f"rises without a pause &mdash; {cfg['source']} &mdash; lines and scenario fixed, candles and point 7 refresh daily &mdash; "
+            "an idea, not a validated signal")
+    seg = lambda f, a, b: [[day(x), r0(f(x))] for x in np.arange(a, b + 0.001, (b - a) / 160)]
+    return {'kind': 'livermore', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'candles': candles,
+            'upper': seg(up, cfg['upper'][0], cfg['upper'][2]), 'lower': seg(lo, cfg['lower'][0], cfg['lower'][2]),
+            'points': points, 'scenario': sc, 'range': [f"{cfg['from']}-01-01", f"{cfg['to']}-01-01"], 'status': status}
+
+
 IDEA_JS = r"""
 let ideaChart = null;
 let showingIdeas = false;
@@ -2062,6 +2147,7 @@ function renderIdea() {
   else if (idea.kind === 'cycleyears') renderCycleYearsIdea(idea);
   else if (idea.kind === 'erfm') renderErfmIdea(idea);
   else if (idea.kind === 'pricevol') renderPriceVolIdea(idea);
+  else if (idea.kind === 'livermore') renderLivermoreIdea(idea);
   else if (idea.kind === 'roadmap') renderRoadmapIdea(idea);
   else if (idea.kind === 'halvingwindow') renderHalvingWindowIdea(idea);
   else renderPlanIdea(idea);
@@ -2570,6 +2656,57 @@ function renderHalvingWindowIdea(IDEA) {
       line('Inside the windows', 2, UP, 2, 4),
       line('Outside the windows', 3, RED, 2, 4),
       endDot(last[2], UP, 'right'), endDot(last[1], '#fff', 'right'), endDot(last[3], RED, 'right')
+    ]
+  }, true);
+}
+let livLog = false;   // price axis of the Livermore idea: linear as in the shared chart, or log
+function renderLivermoreIdea(IDEA) {
+  // monthly candles, the two drawn lines, the numbered swings and the scenario. Text in the plot: numbers and the
+  // scenario's prices only (Chris 2026-12-02); the evidence is in the note
+  const st = IDEA.status, narrow = ideaChart.getWidth() < 900;
+  const RED = '#ff5252', UP = '#00e676', ORA = '#f7a046';
+  const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K' : (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(0);
+  const pct = v => (v >= 0 ? '+' : '−') + Math.abs(v * 100).toFixed(0) + '%';
+  const ms = s => new Date(s + 'T00:00:00Z').getTime();
+  const mon = s => new Date(s + 'T00:00:00Z').toLocaleString('en-US', {month: 'short', year: 'numeric', timeZone: 'UTC'});
+  document.getElementById('idea-status').innerHTML = `
+    <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
+    <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${usd(st.price)}</span></div>
+    <div class="info-item"><span class="info-label">Lower line </span><span class="info-value" style="color:${ORA}">${usd(st.floor)}</span> <span style="color:${st.vs_floor >= 0 ? UP : RED}">BTC ${pct(st.vs_floor)}</span></div>
+    <div class="info-item"><span class="info-label">Point 7, low so far </span><span class="info-value">${usd(st.low7)}</span><span class="info-label"> ${st.low7_date}</span></div>${st.broken ? `
+    <div class="info-item"><span style="color:${RED}">closed under the lower line on ${st.broken}</span></div>` : ''}${st.path ? `
+    <div class="info-item"><span class="info-label">Scenario today </span><span class="info-value">${usd(st.path)}</span>${st.next ? `<span class="info-label"> &middot; point ${st.next.n} ${usd(st.next.price)} ${mon(st.next.date)}</span>` : ''}</div>` : ''}
+    <div class="info-item"><span class="info-label">${st.date}</span></div>
+    <div class="info-item" style="display:flex;gap:4px"><div class="range-btn${livLog ? '' : ' active'}" id="liv-lin" style="padding:2px 10px">linear</div><div class="range-btn${livLog ? ' active' : ''}" id="liv-log" style="padding:2px 10px">log</div></div>`;
+  document.getElementById('liv-lin').onclick = () => { livLog = false; renderIdea(); };
+  document.getElementById('liv-log').onclick = () => { livLog = true; renderIdea(); };
+  const yMin = livLog ? 200 : -15e3, yMax = livLog ? 1e6 : 4e5;
+  const pos = d => d.map(p => [ms(p[0]), p[1]]).filter(p => p[1] > (livLog ? yMin : -1e9));
+  const [x0, x1] = IDEA.range.map(ms), left = narrow ? 48 : 70, right = narrow ? 14 : 40;
+  const barW = Math.max(1, (ideaChart.getWidth() - left - right) / ((x1 - x0) / 864e5 / 30.44) * 0.65);
+  const fs = narrow ? 10 : 12, yT = livLog ? [1e3, 1e4, 1e5, 1e6] : [0, 5e4, 1e5, 1.5e5, 2e5, 2.5e5, 3e5, 3.5e5, 4e5];
+  const S = IDEA.scenario.map((p, i) => [i ? ms(p.date) : ms(IDEA.points[5].date), i ? p.price : IDEA.points[5].price, p.n]);
+  const tag = {show: true, color: '#e0e0e0', fontSize: fs, fontWeight: 700, distance: narrow ? 4 : 8, formatter: p => p.value[2]};
+  const pts = kind => ({name: kind, type: 'scatter', silent: true, z: 6, symbolSize: narrow ? 6 : 8, itemStyle: {color: '#0a0a0f', borderColor: '#e0e0e0', borderWidth: 1.5},
+    label: Object.assign({position: kind === 'high' ? 'top' : 'bottom'}, tag), data: IDEA.points.filter(p => p.kind === kind).map(p => [ms(p.date), p.price, p.n])});
+  const ln = (name, d) => ({name: name, type: 'line', data: pos(d), showSymbol: false, silent: true, z: 2, lineStyle: {color: ORA, width: 2}, itemStyle: {color: ORA}});
+  ideaChart.setOption({
+    backgroundColor: 'transparent', animation: false, graphic: [],
+    tooltip: {trigger: 'item', backgroundColor: '#141420', borderColor: '#333', textStyle: {color: '#e0e0e0', fontSize: 12},
+      formatter: p => p.seriesType !== 'candlestick' ? '' : `${mon(IDEA.candles[p.dataIndex][0])}<br>open ${usd(p.data[1])} &middot; close ${usd(p.data[2])}<br>low ${usd(p.data[3])} &middot; high ${usd(p.data[4])}`},
+    grid: [{left: left, right: right, top: 16, bottom: narrow ? 28 : 34}],
+    xAxis: [{type: 'time', min: x0, max: x1, axisLine: {onZero: false, lineStyle: {color: '#333'}}, splitLine: {show: false},
+             axisLabel: {color: '#888', hideOverlap: true, formatter: v => String(new Date(v).getFullYear())}}],   // ticks sit on local-time year starts
+    yAxis: [{type: livLog ? 'log' : 'value', min: yMin, max: yMax, axisTick: {customValues: yT},
+             axisLabel: {color: '#888', customValues: yT, formatter: v => v >= 1e6 ? '$1M' : v >= 1e3 ? '$' + v / 1e3 + 'K' : '$' + v}, splitLine: {show: livLog, lineStyle: {color: '#1a1a2e'}}}],
+    series: [
+      {name: 'BTC', type: 'candlestick', data: IDEA.candles.map(c => [ms(c[0])].concat(c.slice(1))), encode: {x: 0, y: [1, 2, 3, 4]}, barWidth: barW, z: 4,
+       itemStyle: {color: '#e8eaf0', borderColor: '#e8eaf0', color0: '#7d8596', borderColor0: '#7d8596'},
+       markLine: {silent: true, z: 0, symbol: 'none', label: {show: false}, lineStyle: {color: '#1a1a2e', type: 'solid', width: 1}, data: livLog ? [] : yT.map(v => ({yAxis: v}))}},
+      ln('Upper line', IDEA.upper), ln('Lower line', IDEA.lower), pts('high'), pts('low'),
+      {name: 'Scenario', type: 'line', silent: true, data: S, z: 5, symbol: 'circle', symbolSize: narrow ? 7 : 9, lineStyle: {color: '#fff', width: 2, type: 'dashed'},
+       itemStyle: {color: '#0a0a0f', borderColor: ORA, borderWidth: 2},
+       label: {show: true, position: livLog ? 'top' : 'left', distance: 10, color: '#e0e0e0', fontSize: fs, formatter: p => p.dataIndex ? p.value[2] + '  ' + usd(p.value[1]) : ''}}
     ]
   }, true);
 }
@@ -3765,7 +3902,7 @@ if __name__ == '__main__':
                 print(f"  Idea '{idea['title']}': ${st['price']:,.0f} | {st['zone_label']}")
         except Exception as e:
             print(f"  idea build failed ({builder.__name__}: {e}) — idea omitted")
-    ideas += _late_ideas(btc_close, btc_weekly, (build_idea_price_vol,))   # one line per later idea
+    ideas += _late_ideas(btc_close, btc_weekly, (build_idea_price_vol, build_idea_livermore))   # one line per later idea
     html = build_html(all_results, pl_info, ideas)
     out = os.path.join(DIR, "eqm_dashboard.html")
     with open(out, 'w') as f:
