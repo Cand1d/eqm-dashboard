@@ -73,6 +73,14 @@ class Clock(unittest.TestCase):
         for m in (clock.windows_model(c), clock.years_model(c), clock.rule_model(c)):
             self.assertTrue(m['facts'])
 
+    def test_early_windows_hold_the_first_turns(self):
+        c = clock.Clock(*synthetic('2026-12-17'))
+        early = c.early()
+        self.assertTrue(all(w['to'] < pd.Timestamp('2018-01-01') for w in early))
+        for k, d in (('top', '2013-12-04'), ('low', '2015-01-14'), ('top', '2017-12-16')):
+            near = [w for w in early if w['kind'] == k and w['from'] - pd.Timedelta(days=60) <= pd.Timestamp(d) <= w['to'] + pd.Timedelta(days=60)]
+            self.assertEqual(len(near), 1, (k, d))
+
     def test_forecast_log_scores_itself(self):
         rows = path.forecast_log(clock.Clock(*synthetic('2031-06-30')))['table']['rows']
         self.assertTrue(all(r[3] != 'Open' for r in rows))

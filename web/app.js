@@ -48,29 +48,29 @@ function strip() {
 
 /* ---------- chart ---------- */
 function chart(el, o, range, small) {
-  const W = el.clientWidth, H = small ? 110 : W < 440 ? 240 : 300, pts = o.unit === 'pts', L = small ? 2 : pts ? 34 : 68, R = small ? 8 : 10, top = 10, bottom = small ? 8 : 26;
+  const W = el.clientWidth, H = small ? 150 : W < 440 ? 240 : 300, pts = o.unit === 'pts', L = small ? 42 : pts ? 34 : 68, R = 10, top = 10, bottom = 26;
   const first = o.rows.find(r => r.slice(1).every(v => v != null)) || o.rows[0], lastRow = o.rows[o.rows.length - 1];
   let from = o.from || (o.ranges ? first[0] : o.rows[0][0]);
   if (range) { const d = new Date(T(lastRow[0])); d.setUTCFullYear(d.getUTCFullYear() - range); from = d.toISOString().slice(0, 10) > from ? d.toISOString().slice(0, 10) : from; }
   const x0 = T(from), x1 = T(o.to || lastRow[0]), rows = o.rows.filter(r => T(r[0]) >= x0 && T(r[0]) <= x1);
-  const series = small ? o.series.slice(0, 1) : o.series, vals = rows.flatMap(r => r.slice(1, series.length + 1)).filter(v => v != null);
+  const series = o.series, vals = rows.flatMap(r => r.slice(1, series.length + 1)).filter(v => v != null);
   const lo = o.min != null ? o.min : Math.min(...vals) * .9, hi = o.max != null ? o.max : Math.max(...vals) * 1.15;
   const f = o.log ? Math.log10 : v => v, X = s => L + (T(s) - x0) / (x1 - x0) * (W - L - R);
   const Y = v => top + (1 - (f(Math.min(hi, Math.max(lo, v))) - f(lo)) / (f(hi) - f(lo))) * (H - top - bottom);
-  let ticks = small ? [] : o.ticks;
+  let ticks = o.ticks;
   if (!ticks) {
     const span = f(hi) - f(lo), steps = span > 2.2 ? [1] : span > .9 ? [1, 3] : span > .45 ? [1, 2, 3, 5, 7] : [1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9];
     ticks = [];
     for (let e = -3; e < 8; e++) for (const m of steps) if (m * 10 ** e >= lo && m * 10 ** e <= hi) ticks.push(m * 10 ** e);
   }
-  const label = v => pts ? num(v) : '$' + num(v, v < 1 ? (v < .1 ? 2 : 1) : v < 10 && v % 1 ? 1 : 0);
+  const label = v => pts ? num(v) : v === 0 ? '$0' : '$' + num(v, v < 1 ? (v < .1 ? 2 : 1) : v < 10 && v % 1 ? 1 : 0);
   let g = '';
-  (o.bands || []).forEach(([a, b, c]) => { if (T(b) > x0 && T(a) < x1) { const p = X(T(a) < x0 ? from : a); g += `<rect x="${p}" y="${top}" width="${Math.max(2, Math.min(X(b), W - R) - p)}" height="${H - top - bottom}" fill="${WASH[c]}"/>`; } });
+  (o.bands || []).forEach(([a, b, c, pale]) => { if (T(b) > x0 && T(a) < x1) { const p = X(T(a) < x0 ? from : a); g += `<rect x="${p}" y="${top}" width="${Math.max(2, Math.min(X(b), W - R) - p)}" height="${H - top - bottom}" fill="${WASH[c]}"${pale ? ' opacity=".6"' : ''}/>`; } });
   ticks.forEach(v => { g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${label(v)}</text>`; });
   const years = (x1 - x0) / 31557600000, step = W < 560 ? (years > 9 ? 4 : years > 4 ? 2 : 1) : years > 12 ? 2 : 1;
   for (let y = new Date(x0).getUTCFullYear() + 1; y <= new Date(x1).getUTCFullYear(); y++) {
     const p = X(y + '-01-01');
-    if (!small && y % step === 0 && p < W - R - 12) g += `<text x="${p}" y="${H - 6}" text-anchor="middle">${y}</text><line x1="${p}" x2="${p}" y1="${H - bottom}" y2="${H - bottom + 4}" stroke="${COLOR.gray}"/>`;
+    if (y % step === 0 && p < W - R - 12) g += `<text x="${p}" y="${H - 6}" text-anchor="middle">${y}</text><line x1="${p}" x2="${p}" y1="${H - bottom}" y2="${H - bottom + 4}" stroke="${COLOR.gray}"/>`;
   }
   if (o.line != null) g += `<line x1="${L}" x2="${W - R}" y1="${Y(o.line)}" y2="${Y(o.line)}" stroke="${MUTE}" stroke-width="1.5" stroke-dasharray="6 4"/>`;
   for (let i = series.length; i > 0; i--) {                                          // the price goes on top
@@ -134,11 +134,18 @@ const seen = 'IntersectionObserver' in window ? new IntersectionObserver(es => e
 const whenSeen = (el, go) => { if (seen) { el.go = go; seen.observe(el); } else go(); };
 
 SUMMARY.cards.forEach(([id, title, status]) => card($('#cards'), title, status, `data/${id}.json`, id, true));
+/* the small curves: price only, linear from zero so that a fall looks as deep as it is, the high marked */
+function small(o, top) {
+  const rows = o.rows.slice(o.rows.findIndex(r => r.slice(1).every(v => v != null))).map(r => [r[0], r[1]]), high = Math.max(...rows.map(r => r[1]));
+  const step = [1, 2, 5].flatMap(m => [.1, 1, 10, 100, 1000].map(e => m * e)).sort((a, b) => a - b).find(s => high / s <= 3.5);
+  const ticks = []; for (let v = 0; v <= high; v += step) ticks.push(v);
+  return { unit: 'usd', min: 0, max: high * 1.06, ticks, series: [o.series[0]], rows, dots: rows.filter(r => r[0] === top).map(r => [r[0], r[1], 'high']) };
+}
 SUMMARY.coins.forEach(c => {
   const el = document.createElement('section'); el.className = 'coin';
   el.innerHTML = `<h2>${c.name} <span>${usd(c.price)}</span></h2><p class="status"><span>${pct(c.from_high)} from high</span>${c.calibrated ? ` <span>EQM ${num(c.risk, 1)}</span>` : ''}</p><div class="plot"></div>`;
   $('#coins').appendChild(el);
-  whenSeen(el, () => load(`data/${c.model}.json`).then(m => draw($('.plot', el), m.chart, 0, true)).catch(() => {}));
+  whenSeen(el, () => load(`data/${c.model}.json`).then(m => draw($('.plot', el), small(m.chart, c.high_date), 0, true)).catch(() => {}));
 });
 
 /* ---------- second row: smaller views and the archive ---------- */

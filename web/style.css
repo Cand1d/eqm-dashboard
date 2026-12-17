@@ -37,7 +37,7 @@ dd{margin:0}
 .tip{position:absolute;top:0;display:none;pointer-events:none;background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:13px;line-height:1.45;box-shadow:0 4px 14px rgba(23,33,43,.1);white-space:nowrap;z-index:2}
 .tip b{display:block}
 .coins{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 48px;margin-top:40px}
-.coin{display:flex;flex-direction:column}.coin .plot{min-height:110px;margin-top:auto}.coin .status span{white-space:nowrap;margin-right:10px}
+.coin{display:flex;flex-direction:column}.coin .plot{min-height:150px;margin-top:auto}.coin .status span{white-space:nowrap;margin-right:10px}
 .coin h2 span{font-weight:400}
 .more,.pills{display:flex;flex-wrap:wrap;gap:6px}
 .more{margin-top:44px;padding-top:18px;border-top:1px solid var(--line);scroll-margin-top:12px}
