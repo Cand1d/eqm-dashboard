@@ -1511,7 +1511,7 @@ def build_idea_erfm(close_fallback=None, cfg=IDEA_ERFM, wk=None, cm=None):
 
 
 # Idea: the "Price-to-Volatility" percentile. Added 2026-12-12 as an approximation of a shared chart without a formula
-# (BT0126); on 2026-12-17 its author published the formula, and the idea now uses it (BT0130):
+# (BT0126); on 2026-12-17 its author, Plan C, published the formula on X, and the idea now uses it (BT0130):
 #   V = [m ln(P/A) + ln(P/ATH)] / sigma
 # A: EMA of the log price, one step per 144 blocks, smoothing 2 / (half the chain's age in steps + 1). m: weighted share
 # of steps priced above the all-time high of 365 steps earlier, half-life 365 steps. sigma: volatility of daily log
@@ -1524,7 +1524,7 @@ def build_idea_erfm(close_fallback=None, cfg=IDEA_ERFM, wk=None, cm=None):
 
 IDEA_PRICE_VOL = {
     'title': 'BTC Price-to-Volatility',
-    'source': 'formula as published by its author, 2026-12-17',
+    'source': 'formula by Plan C, published on X on 2026-12-17; own rebuild',
     'age_share': 0.5,                  # EMA length as a share of the chain's age in steps
     'ath_lag': 365,                    # steps
     'maturity_halflife': 365,          # steps
@@ -1657,7 +1657,7 @@ def build_idea_price_vol(close_fallback=None, cfg=IDEA_PRICE_VOL, wk=None, heigh
                        for e in ep_hi)
     lo_txt = '; '.join(f"{e['first'][:7]} at ${e['price']:,.0f}, then {pc(e['move'])} to the lowest close "
                        + (f"{e['move_days']} days later" if e['done'] else 'so far') for e in ep_lo)
-    note = ("V = [m &middot; ln(P/A) + ln(P/ATH)] / &sigma;, the formula its author published on 2026-12-17; until then this idea was "
+    note = ("V = [m &middot; ln(P/A) + ln(P/ATH)] / &sigma;, the formula Plan C published on X on 2026-12-17, rebuilt here; until then this idea was "
             "an approximation. A is an average of the log price that lengthens with the chain's age, m the recent share of "
             "time spent above the high of a year earlier, &sigma; the volatility of daily returns (half-life two years). "
             f"Today: A ${status['avg']:,.0f}, m {status['m']:.2f}, &sigma; {status['vol']:.0%} a year, {pc(status['dd'])} from the "
