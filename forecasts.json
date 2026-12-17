@@ -1,0 +1,5 @@
+[
+  {"model": "Power-law wave", "kind": "low", "date": "2026-11-17", "price": 55037, "made": "2026-06-18", "data_to": "2026-06-17", "source": "btc_powerlaw_info.json in commit 7babc5e"},
+  {"model": "Power-law wave", "kind": "top", "date": "2028-08-29", "price": 357900, "made": "2026-12-17", "data_to": "2026-12-16", "source": "btc_powerlaw_info.json, live page of 2026-12-17"},
+  {"model": "Cycle clock", "kind": "top", "from": "2029-06-28", "to": "2029-10-22", "made": "2026-12-17", "data_to": "2026-12-17", "source": "live page of 2026-12-17"}
+]

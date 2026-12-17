@@ -1,0 +1,164 @@
+{
+ "asof": "2026-12-17",
+ "ideas": [
+  {
+   "title": "Cycle Plan",
+   "why": "never tested",
+   "image": "plan.jpg",
+   "text": "Hand-drawn zones for buying, holding and selling. BTC is below the buy zone, which starts at $50,000, and the plan does not say what to do there."
+  },
+  {
+   "title": "Log Channel",
+   "why": "broken by the price",
+   "image": "channel.jpg",
+   "text": "A rising channel since 2017. BTC has closed below its floor for six weeks in a row and stands 33% under it. Never tested."
+  },
+  {
+   "title": "Macro Cycle Roadmap",
+   "why": "turning points missed",
+   "image": "roadmap.jpg",
+   "text": "Two-year blocks up to 2042. One of four turning points fell into a block of the right kind, against four of four for the halving clock (BT0124)."
+  },
+  {
+   "title": "Banana zone and 500-day rule",
+   "why": "replaced by the cycle clock",
+   "image": "cycle.jpg",
+   "text": "The old “BTC Cycle” tab. Its wave lives on under Long-term path. The rule, hold from 500 days before to 500 days after a halving, was a second version of the holding rule with other dates."
+  },
+  {
+   "title": "Halving Cycles",
+   "why": "now the windows of the cycle clock",
+   "image": "halving.jpg",
+   "text": "A four-year wave with coloured phases and 53 dots. It showed the same rhythm as the clock."
+  },
+  {
+   "title": "Livermore Cylinder",
+   "why": "no advantage in the test",
+   "image": "livermore.jpg",
+   "text": "A widening price pattern after an old sketch, with $211,300 in February 2029 as its next point. In 213 other markets the pattern brought no advantage (BT0128), and the widening only shows on a linear axis."
+  }
+ ],
+ "assets": [
+  [
+   "ETH",
+   "Ethereum",
+   1485.5,
+   0.8,
+   "calibrated",
+   "2026-12-17"
+  ],
+  [
+   "DOGE",
+   "Dogecoin",
+   0.04745,
+   0.2,
+   "bands crossed, no use",
+   "2026-12-17"
+  ],
+  [
+   "TSLA",
+   "Tesla",
+   376.710114,
+   62.1,
+   "calibrated",
+   "2026-12-17"
+  ],
+  [
+   "NVDA",
+   "Nvidia",
+   137.477493,
+   15.1,
+   "calibrated",
+   "2026-12-17"
+  ],
+  [
+   "AMZN",
+   "Amazon",
+   259.13501,
+   30.9,
+   "not calibrated",
+   "2026-12-17"
+  ],
+  [
+   "MSFT",
+   "Microsoft",
+   440.190002,
+   8.8,
+   "not calibrated",
+   "2026-12-17"
+  ],
+  [
+   "GOOG",
+   "Alphabet",
+   275.429993,
+   50.7,
+   "not calibrated",
+   "2026-12-17"
+  ],
+  [
+   "META",
+   "Meta",
+   708.190002,
+   84.4,
+   "calibrated",
+   "2026-12-17"
+  ],
+  [
+   "MSTR",
+   "Strategy",
+   58.735001,
+   24.3,
+   "calibrated",
+   "2026-12-17"
+  ],
+  [
+   "TSM",
+   "TSMC",
+   355.049988,
+   65.8,
+   "calibrated",
+   "2026-12-17"
+  ],
+  [
+   "GOLD",
+   "Gold",
+   3726.600098,
+   46.4,
+   "calibrated",
+   "2026-12-17"
+  ],
+  [
+   "SILVER",
+   "Silver",
+   43.685001,
+   32.0,
+   "calibrated",
+   "2026-12-17"
+  ],
+  [
+   "PLATINUM",
+   "Platinum",
+   1317.400024,
+   29.2,
+   "calibrated",
+   "2026-12-17"
+  ],
+  [
+   "COPPER",
+   "Copper",
+   5.477,
+   48.2,
+   "calibrated",
+   "2026-12-17"
+  ],
+  [
+   "PLTR",
+   "Palantir",
+   193.850006,
+   82.2,
+   "calibrated",
+   "2026-12-17"
+  ]
+ ],
+ "assets_note": "These 15 are no longer updated. In a test over 39 assets, picking by EQM risk brought no advantage: the third with the lowest risk did worst (Aug 2026 review)."
+}

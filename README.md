@@ -1,0 +1,25 @@
+# Bitcoin Cycle
+
+Where Bitcoin stands in its cycle, rebuilt every day by GitHub Actions: https://cand1d.github.io/eqm-dashboard/
+
+    pip install -r requirements.txt
+    python build.py                          # writes site/
+    python build.py --single preview.html    # the whole page in one file, opens without a server
+    python -m unittest discover -s tests     # offline
+
+| Path | What it holds |
+|---|---|
+| `board/sources.py` | all outside data, with fallbacks (`BOARD_FAIL=yahoo,fred` rehearses an outage) |
+| `board/valuation.py`, `path.py`, `clock.py`, `conditions.py`, `eqm.py` | the models; each returns question, facts and a chart or table |
+| `board/verdict.py` | the sentence at the top: Price-to-Volatility gives the zone, the 20-week average the direction, the halving clock the comparison |
+| `build.py` | puts the page together; a model that fails keeps its last published version and date |
+| `web/` | page, style and one chart component; model data loads when a row is opened |
+| `forecasts.json` | dated forecasts, append-only: add entries, never edit them |
+| `archive/` | ideas and assets that are no longer updated, frozen on 2026-12-17 |
+| `seed/` | the models as of 2026-12-17, used if a feed fails before the first version is online |
+
+A new model is a function that returns the same dictionary, one line in `models()` and its name in `GROUPS` in `build.py`.
+
+The previous dashboard (one file, 18 assets, ten ideas) is commit `b1391e7`.
+
+Sources: yfinance, Coin Metrics community data (`btc_early.csv` holds the closes before November 2014), blockchain.com, Federal Reserve, FRED. Price-to-Volatility is a formula by Plan C. Not financial advice.

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bitcoin Cycle</title>
+<meta name="description" content="Where Bitcoin stands in its cycle, refreshed daily.">
+<link rel="stylesheet" href="style.css?v={{stamp}}">
+</head>
+<body>
+<main>
+<header class="top"><b>Bitcoin Cycle</b><span>Data: {{date}}</span></header>
+<div class="hero">
+  <h1>Where are we in the cycle?</h1>
+  <p class="answer">{{head}}</p>
+  <p>{{text}}</p>
+  <div id="strip"></div>
+  <p class="next">{{check}}</p>
+</div>
+<section aria-label="Models"><div id="groups"></div>
+<p class="plain">The models mark zones, not exact days or prices. All of them rest on the same three or four cycles.</p></section>
+<section><h2>BTC, SOL and SUI</h2><div id="coins"></div></section>
+<section><div id="archive"></div></section>
+<footer><span id="late"></span>Refreshed daily. Prices: yfinance and Coin Metrics. Block heights: blockchain.com. Conditions: Federal Reserve, FRED. Not financial advice.</footer>
+</main>
+<script>const SUMMARY = /*SUMMARY*/null, EMBED = /*EMBED*/null;</script>
+<script src="app.js?v={{stamp}}"></script>
+</body>
+</html>
