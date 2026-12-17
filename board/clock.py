@@ -1,11 +1,12 @@
-"""Cycle clock: where cycle lows and tops fell, counted in blocks from the halvings (BT0118), and the same clock as
-calendar years (BT0121) and as a holding rule (BT0125). One clock in three views."""
+"""Halving clock: lows about 500 days before a halving, tops about 500 days after it, each give or take 10% (BT0132),
+and the same clock as calendar years (BT0121) and as a holding rule. One clock in three views."""
 import numpy as np
 import pandas as pd
 
 from .common import HIGH, INK, LOW, day, iso, month, pct, rows, sig
 
 HALV = 210000
+DAYS, SLACK = 500, 0.10      # the rule: 500 days before and after a halving, +/- 10%
 # (date, block height at that day's close, close) of the bear-market lows, as in BT0116
 LOWS = [('2011-11-18', 153884, 2.11), ('2015-01-14', 338981, 176.0), ('2018-12-15', 554002, 3185.0), ('2022-11-09', 762494, 15758.0)]
 LAST_TOP = '2025-10-06'
@@ -64,33 +65,14 @@ class Clock:
                 self.tops.append({'date': d, 'h': h, 'price': float(w.max())})
 
     def _windows(self):
-        """Each window is the halving -/+ the range of offsets of all earlier events of its kind, so past windows are
-        walk-forward; windows after the next one use all offsets so far."""
-        self.windows = []
-        tops = [t for t in self.tops if t['h'] >= HALV]
-        for kind, evs in (('low', self.lows), ('top', tops)):
-            low = kind == 'low'
-            offs = [((e['h'] // HALV + 1) * HALV - e['h']) if low else e['h'] % HALV for e in evs]
-            for i in range(2, len(evs) + 4):
-                hv = ((evs[i]['h'] // HALV + low) if i < len(evs) else (evs[-1]['h'] // HALV + low + 1 + i - len(evs))) * HALV
-                p = offs[:i]
-                lo, hi = (hv - max(p), hv - min(p)) if low else (hv + min(p), hv + max(p))
-                self.windows.append({'kind': kind, 'lo': lo, 'hi': hi, 'from': self.date_at(lo), 'to': self.date_at(hi),
-                                     'hit': bool(lo <= evs[i]['h'] <= hi) if i < len(evs) else None})
+        """Low window 550 to 450 days before each halving, top window 450 to 550 days after it."""
+        self.halvings = [self.date_at(k * HALV).normalize() for k in range(1, 12)]
+        near, far = (pd.Timedelta(days=round(DAYS * (1 + s))) for s in (-SLACK, SLACK))
+        self.windows = [w for h in self.halvings for w in ({'kind': 'low', 'from': h - far, 'to': h - near}, {'kind': 'top', 'from': h + near, 'to': h + far})]
 
-    def early(self):
-        """Windows around the halvings before the walk-forward ones start, drawn with the offsets of all finished turns.
-        They hold their turns by construction, so they illustrate the rhythm and are no test."""
-        out = []
-        for kind, evs in (('low', [l for l in self.lows if l['final']]), ('top', [t for t in self.tops if t['h'] >= HALV])):
-            low = kind == 'low'
-            offs = [((e['h'] // HALV + 1) * HALV - e['h']) if low else e['h'] % HALV for e in evs]
-            first = min(w['lo'] for w in self.windows if w['kind'] == kind)
-            for k in range(1, 9):
-                lo, hi = (k * HALV - max(offs), k * HALV - min(offs)) if low else (k * HALV + min(offs), k * HALV + max(offs))
-                if hi < first:
-                    out.append({'kind': kind, 'from': self.date_at(lo), 'to': self.date_at(hi)})
-        return out
+    def distance(self, kind, d):
+        """Days from a low to the next halving, or from the last halving to a top."""
+        return min((h - d).days for h in self.halvings if h > d) if kind == 'low' else min(((d - h).days for h in self.halvings if h <= d), default=None)
 
     def next(self, kind):
         return next(w for w in self.windows if w['kind'] == kind and w['to'] >= self.now)
@@ -114,18 +96,19 @@ def windows_model(c):
     other = hi if first is lo else lo
     today = (f"{names[first['kind']]} {'open' if is_open else 'next'}: {day(first['from'])} to {day(first['to'])}. "
              f"After it: {names[other['kind']].lower()} {month(other['from'])} to {month(other['to'])}.")
-    halv = [c.date_at(k * HALV) for k in range(1, 40)]
-    nxt = next(d for d in halv if d > now)
+    nxt = next(d for d in c.halvings if d > now)
+    dist = lambda kind, evs: ', '.join(str(n) for n in (c.distance(kind, e['date']) for e in evs) if n is not None)
     return {'title': 'Windows', 'asof': iso(now),
             'state': {'low': [iso(lo['from']), iso(lo['to'])], 'top': [iso(hi['from']), iso(hi['to'])], 'halving': iso(nxt),
                       'open': is_open[0]['kind'] if is_open else None},
-            'question': 'When did tops and lows come, counted in blocks from the halvings?',
+            'question': 'Do lows come about 500 days before a halving and tops about 500 days after it?',
             'facts': [['Today', today],
-                      ['Own test', 'Each window computed only from earlier cycles: the tops of 2021 and 2025 and the lows of 2018 and 2022 fell inside (BT0118). The paler windows before that use the distances of all cycles and fit by design.']],
+                      ['Windows', '500 days before and after each halving, plus and minus 10%.'],
+                      ['Own test', f"Days from low to halving: {dist('low', c.lows)}. Days from halving to top: {dist('top', c.tops)}. Only the first cycle was faster. The 500 days were set knowing these cycles (BT0132)."]],
             'chart': {'log': True, 'unit': 'usd', 'min': 3, 'from': '2012-01-01', 'to': iso(end), 'series': [['BTC', INK]],
                       'rows': rows(wk.index, wk),
-                      'bands': [[iso(w['from']), iso(w['to']), LOW if w['kind'] == 'low' else HIGH, 1] for w in c.early() if w['to'] > pd.Timestamp('2012-01-01')]
-                      + [[iso(w['from']), iso(w['to']), LOW if w['kind'] == 'low' else HIGH] for w in c.windows if w['from'] < end],
+                      'bands': [[iso(w['from']), iso(w['to']), LOW if w['kind'] == 'low' else HIGH] for w in c.windows if w['from'] < end and w['to'] > pd.Timestamp('2012-01-01')],
+                      'marks': [iso(h) for h in c.halvings if h < end], 'mark_name': 'Halving',
                       'band_names': [['Low window', LOW], ['Top window', HIGH]],
                       'dots': [[iso(d), sig(c.px.loc[d]), LOW if k == 'low' else HIGH] for k, d in c.turns() if d >= pd.Timestamp('2012-01-01')],
                       'dot_names': [['Low', LOW], ['Top', HIGH]]}}
@@ -148,12 +131,11 @@ def years_model(c):
             'table': {'head': ['Cycle'] + [f'{n} year' for n in names], 'grid': grid}}
 
 
-def rule_model(c, before=6, after=18):
-    """BTC held only from the month-end close 6 months before to the month-end close 18 months after each halving."""
+def rule_model(c):
+    """BTC held only from 500 days before to 500 days after each halving, switched at that day's close."""
     px = c.px.reindex(pd.date_range(c.px.index[0], c.px.index[-1], freq='D')).ffill()
-    now, n = px.index[-1], int(float(c.h_at([px.index[-1]])[0]) // HALV)
-    mend = lambda ts, k: (pd.Timestamp(ts).to_period('M') + k).to_timestamp(how='end').normalize()
-    wins = [(mend(h, -before), mend(h, after)) for h in (c.date_at(k * HALV).normalize() for k in range(1, n + 3))]
+    now, span_ = px.index[-1], pd.Timedelta(days=DAYS)
+    wins = [(h - span_, h + span_) for h in c.halvings]
     start = wins[0][0]
     span = px.loc[start:]
     idx, r = span.index[1:], np.diff(np.log(span.values))
@@ -168,11 +150,11 @@ def rule_model(c, before=6, after=18):
     ratio = float(rule.iloc[-1] / hold.iloc[-1])
     shown = [w for w in wins if w[0] <= (cur or nxt)[0]]
     keep = [d for d in sorted(set(pd.date_range(span.index[0], now, freq='W-FRI')) | {span.index[0], now} | {d for w in wins for d in w}) if d in hold.index]
-    today = (f"Holding since {day(since)}, next exit {day(cur[1])}." if cur else f"Out since {day(since)}, next entry {day(nxt[0])}.")
+    today = (f"Holding since {day(since)}, next exit around {day(cur[1])}." if cur else f"Out since {day(since)}, next entry around {day(nxt[0])}.")
     return {'title': 'Holding rule', 'asof': iso(now), 'state': {'in': bool(cur), 'since': iso(since), 'ratio': ratio,
                                                                'next': iso(cur[1] if cur else nxt[0])},
-            'question': 'What if you held BTC only from 6 months before to 18 months after each halving?',
+            'question': 'What if you held BTC only from 500 days before to 500 days after each halving?',
             'facts': [['Today', today],
-                      ['Own test', f"Since 2012 {ratio:.0f} times the result of always holding. The lead hangs on the exact dates: start and end two months later and it is gone (BT0125)."]],
+                      ['Own test', f"Since 2011 {ratio:.0f} times the result of always holding. With 450 or 550 days the lead is similar, but the rule was set knowing these cycles (BT0132)."]],
             'chart': {'log': True, 'unit': 'usd', 'to': iso(shown[-1][1] + pd.Timedelta(days=60)), 'series': [['Always holding', INK], ['Only in the window', LOW]],
                       'rows': rows(keep, hold, rule), 'bands': [[iso(a), iso(b), LOW] for a, b in shown], 'band_names': [['Holding window', LOW]]}}
