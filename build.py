@@ -19,7 +19,7 @@ import pandas as pd
 import requests
 
 from board import clock, conditions, eqm, path, valuation
-from board.common import day, iso, month, pct, read_json
+from board.common import day, iso, month, off, read_json
 from board.sources import COINS, Sources
 from board.verdict import verdict
 
@@ -27,10 +27,10 @@ warnings.filterwarnings('ignore', message='.*encountered in matmul')      # fals
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 LIVE = os.environ.get('BOARD_URL', 'https://cand1d.github.io/eqm-dashboard/')
-GROUPS = [('valuation', 'Valuation', 'How expensive is BTC against its own past?', ['p2v', 'floor', 'eqm-btc']),
-          ('path', 'Long-term path', 'Where would BTC be on its long-term path?', ['path', 'forecasts']),
-          ('clock', 'Cycle clock', 'Where is the halving rhythm?', ['windows', 'years', 'rule']),
-          ('conditions', 'Financial conditions', 'Is money tight or loose?', ['conditions'])]
+# the charts on the page, in this order, then the smaller views behind buttons
+CARDS = [('path', 'Power-law wave and line of cycle lows'), ('p2v', 'Volatility-adjusted price'),
+         ('windows', 'Halving clock'), ('conditions', 'Financial conditions')]
+MORE = [('floor', 'Realized floor'), ('eqm', 'EQM risk'), ('years', 'Years'), ('rule', 'Holding rule'), ('forecasts', 'Forecast log')]
 LATE = {'conditions': 14, 'floor': 4, 'path': 4}      # days a model may trail the price before the page says so
 
 
@@ -101,18 +101,16 @@ def since_high(px):
 def summary(m, kept):
     t, w, p, cond, v = (m[k] for k in ('trend', 'windows', 'path', 'conditions', 'p2v'))
     now = t['asof']
-    ver = verdict(v['state']['pct'], t['up'], t['line'], t['price'], t['high'], t['high_date'], t['low'], t['low_date'],
-                  {k: w['state'][k] for k in ('low', 'top')}, cond['state']['t'], now)
-    name = {'low': 'Low window', 'top': 'Top window'}
+    ver = verdict(v['state']['pct'], t['up'], t['line'], t['price'], t['high'], t['high_date'], t['low'], t['low_date'], now)
     op = next((k for k in ('low', 'top') if w['state'][k][0] <= now <= w['state'][k][1]), None)
     nx = op or min(('low', 'top'), key=lambda k: w['state'][k][0])
     r, x, ps = v['state']['pct'], cond['state']['t'], p['state']
-    said = {'valuation': ['Very cheap' if r < 5 else 'Cheap' if r < 25 else 'Very expensive' if r >= 99 else 'Expensive' if r >= 75 else 'Middling',
-                          f'Price-to-Volatility {r:.1f} of 100'],
-            'path': [{'below': 'Below both lines', 'above': 'Above both lines', None: 'Between the lines'}[ps['side']],
-                     f"Wave {pct(ps['vs_wave'])}, low line {pct(ps['vs_line'])}"],
-            'clock': [f"{name[nx]} {'open' if op else 'next'}", f"until {month(w['state'][nx][1])}" if op else f"from {month(w['state'][nx][0])}"],
-            'conditions': ['Very tight' if x >= 72 else 'Tight' if x >= 50 else 'Loose', 'no reason to hold back' if x >= 50 else 'a poor time to add']}
+    cheap = 'Very cheap' if r < 5 else 'Cheap' if r < 25 else 'Very expensive' if r >= 99 else 'Expensive' if r >= 75 else 'Middling'
+    near = lambda v, name: f'at the {name}' if abs(v) < 0.005 else f'{off(v)} the {name}'
+    status = {'path': f"{near(ps['vs_wave'], 'wave')}, {near(ps['vs_line'], 'low line')}",
+              'p2v': f'{cheap}, {r:.1f} of 100',
+              'windows': f"{nx.capitalize()} window " + (f"open until {month(w['state'][nx][1])}" if op else f"from {month(w['state'][nx][0])}"),
+              'conditions': f"{'Very tight' if x >= 72 else 'Tight' if x >= 50 else 'Loose, a poor time to add'}, {x:.0f} of 100"}
     # time line: from the last cycle high to the end of the next top window
     top = [k for k in m['windows']['chart']['dots'] if k[2] == 'high']
     start = max(d for d in [top[-1][0] if top else t['high_date'], t['high_date'] if t['high_date'] < now and t['low'] <= .6 * t['high'] else ''] if d)
@@ -121,9 +119,9 @@ def summary(m, kept):
     strip = {'from': start, 'to': end, 'now': now, 'halving': w['state']['halving'] if w['state']['halving'] < end else None, 'windows': marks}
     late = {k: m[k]['asof'] for k in m if k in kept or (pd.Timestamp(now) - pd.Timestamp(m[k]['asof'])).days > LATE.get(k, 1)}
     late.pop('trend', None)
-    coins = [{'name': c, 'model': f'eqm-{c.lower()}', **{k: m[f'eqm-{c.lower()}']['state'][k] for k in ('price', 'from_high', 'high_date', 'risk', 'calibrated')}} for c in COINS]
+    coins = [{'name': c, 'model': f'eqm-{c.lower()}', **{k: m[f'eqm-{c.lower()}']['state'][k] for k in ('price', 'from_high', 'high_date', 'risk', 'calibrated')}} for c in COINS if c != 'BTC']
     return {'date': now, 'verdict': ver, 'strip': strip, 'coins': coins, 'late': late,
-            'groups': [{'id': i, 'name': n, 'question': q, 'said': said[i], 'models': [[k, m[k]['title']] for k in ks]} for i, n, q, ks in GROUPS],
+            'cards': [[k, n, status[k]] for k, n in CARDS], 'more': MORE,
             'built': pd.Timestamp.now(tz='UTC').strftime('%Y-%m-%d %H:%M UTC')}
 
 

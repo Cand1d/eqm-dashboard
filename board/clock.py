@@ -78,6 +78,20 @@ class Clock:
                 self.windows.append({'kind': kind, 'lo': lo, 'hi': hi, 'from': self.date_at(lo), 'to': self.date_at(hi),
                                      'hit': bool(lo <= evs[i]['h'] <= hi) if i < len(evs) else None})
 
+    def early(self):
+        """Windows around the halvings before the walk-forward ones start, drawn with the offsets of all finished turns.
+        They hold their turns by construction, so they illustrate the rhythm and are no test."""
+        out = []
+        for kind, evs in (('low', [l for l in self.lows if l['final']]), ('top', [t for t in self.tops if t['h'] >= HALV])):
+            low = kind == 'low'
+            offs = [((e['h'] // HALV + 1) * HALV - e['h']) if low else e['h'] % HALV for e in evs]
+            first = min(w['lo'] for w in self.windows if w['kind'] == kind)
+            for k in range(1, 9):
+                lo, hi = (k * HALV - max(offs), k * HALV - min(offs)) if low else (k * HALV + min(offs), k * HALV + max(offs))
+                if hi < first:
+                    out.append({'kind': kind, 'from': self.date_at(lo), 'to': self.date_at(hi)})
+        return out
+
     def next(self, kind):
         return next(w for w in self.windows if w['kind'] == kind and w['to'] >= self.now)
 
@@ -107,10 +121,11 @@ def windows_model(c):
                       'open': is_open[0]['kind'] if is_open else None},
             'question': 'When did tops and lows come, counted in blocks from the halvings?',
             'facts': [['Today', today],
-                      ['Own test', 'Each window computed only from earlier cycles: the tops of 2021 and 2025 and the lows of 2018 and 2022 fell inside (BT0118).']],
+                      ['Own test', 'Each window computed only from earlier cycles: the tops of 2021 and 2025 and the lows of 2018 and 2022 fell inside (BT0118). The paler windows before that use the distances of all cycles and fit by design.']],
             'chart': {'log': True, 'unit': 'usd', 'min': 3, 'from': '2012-01-01', 'to': iso(end), 'series': [['BTC', INK]],
                       'rows': rows(wk.index, wk),
-                      'bands': [[iso(w['from']), iso(w['to']), LOW if w['kind'] == 'low' else HIGH] for w in c.windows if w['from'] < end],
+                      'bands': [[iso(w['from']), iso(w['to']), LOW if w['kind'] == 'low' else HIGH, 1] for w in c.early() if w['to'] > pd.Timestamp('2012-01-01')]
+                      + [[iso(w['from']), iso(w['to']), LOW if w['kind'] == 'low' else HIGH] for w in c.windows if w['from'] < end],
                       'band_names': [['Low window', LOW], ['Top window', HIGH]],
                       'dots': [[iso(d), sig(c.px.loc[d]), LOW if k == 'low' else HIGH] for k, d in c.turns() if d >= pd.Timestamp('2012-01-01')],
                       'dot_names': [['Low', LOW], ['Top', HIGH]]}}
