@@ -11,14 +11,14 @@ Where Bitcoin stands in its cycle, rebuilt every day by GitHub Actions: https://
 |---|---|
 | `board/sources.py` | all outside data, with fallbacks (`BOARD_FAIL=yahoo,fred` rehearses an outage) |
 | `board/valuation.py`, `path.py`, `clock.py`, `conditions.py`, `eqm.py` | the models; each returns question, facts and a chart or table |
-| `board/verdict.py` | the sentence at the top: Price-to-Volatility gives the zone, the 20-week average the direction, the halving clock the comparison |
+| `board/verdict.py` | the answer at the top: Price-to-Volatility gives the zone, the 20-week average the direction |
 | `build.py` | puts the page together; a model that fails keeps its last published version and date |
-| `web/` | page, style and one chart component; model data loads when a row is opened |
+| `web/` | page, style and one chart component; a chart loads shortly before it scrolls into view |
 | `forecasts.json` | dated forecasts, append-only: add entries, never edit them |
 | `archive/` | ideas and assets that are no longer updated, frozen on 2026-12-17 |
 | `seed/` | the models as of 2026-12-17, used if a feed fails before the first version is online |
 
-A new model is a function that returns the same dictionary, one line in `models()` and its name in `GROUPS` in `build.py`.
+A new model is a function that returns the same dictionary, one line in `models()` and its name in `CARDS` (a chart on the page) or `MORE` (behind a button) in `build.py`.
 
 The previous dashboard (one file, 18 assets, ten ideas) is commit `b1391e7`.
 

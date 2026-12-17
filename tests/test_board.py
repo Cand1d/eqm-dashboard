@@ -15,18 +15,15 @@ from board.conditions import trend                       # noqa: E402
 from board.sources import Sources                        # noqa: E402
 from board.verdict import verdict                        # noqa: E402
 
-LOW27 = {'low': ['2026-09-28', '2027-03-19'], 'top': ['2029-06-28', '2029-10-22']}
-LOW30 = {'low': ['2030-10-01', '2031-03-24'], 'top': ['2029-06-28', '2029-10-22']}
-BASE = dict(trend_line=71500, high=124753, high_date='2025-10-06', low=43018, low_date='2026-12-05', windows=LOW27, tight=100, now='2026-12-17')
+BASE = dict(trend_line=71500, high=124753, high_date='2025-10-06', low=43018, low_date='2026-12-05', now='2026-12-17')
 # phase: (changed inputs, headline, words that must appear, words that must not)
 PHASES = {
-    'bottom': (dict(rank=0.9, up=False, price=46106), 'In the bottom zone.', ['not confirmed yet', 'clock agrees', 'close above'], ['has held']),
-    'confirmed': (dict(rank=14, up=True, price=72900, trend_line=64000, tight=81, now='2027-03-05'), 'Turning up from the bottom zone.', ['has held', 'clock agrees', 'close below'], ['not confirmed']),
-    'middle_up': (dict(rank=48, up=True, price=118000, trend_line=97000, tight=58, windows=LOW30, now='2028-05-19'), 'In the middle, heading up.', ['next top window from Jun 2029', '5% below'], ['The low of', 'agrees']),
-    'top': (dict(rank=97, up=True, price=243000, high=243000, high_date='2029-08-10', low=243000, low_date='2029-08-10', trend_line=196000, tight=22, windows=LOW30, now='2029-08-10'), 'In the top zone.', ['highest close so far', 'clock agrees', 'loose'], ['The low of']),
-    'top_breaks': (dict(rank=83, up=False, price=188000, high=251000, high_date='2029-09-14', low=182000, low_date='2029-11-20', trend_line=214000, tight=15, windows={'low': LOW30['low'], 'top': ['2033-07-03', '2033-10-27']}, now='2029-11-30'), 'Turning down from the top zone.', ['25% below its high of Sep 2029', 'next low window from Oct 2030'], ['The low of']),
-    'middle_down': (dict(rank=41, up=False, price=141000, high=251000, high_date='2029-09-14', low=139000, low_date='2030-03-02', trend_line=170000, tight=35, windows={'low': LOW30['low'], 'top': ['2033-07-03', '2033-10-27']}, now='2030-03-08'), 'In the middle, heading down.', ['not confirmed yet', 'poor time to add'], ['agrees']),
-    'clock_disagrees': (dict(rank=80, up=True, price=119000, trend_line=98000, now='2027-02-12'), 'In the top zone.', ['says otherwise'], ['agrees']),
+    'bottom': (dict(rank=0.9, up=False, price=46106), 'In the bottom zone.', ['63% below its Oct 2025 high', 'Low so far $43,000', 'Turns up', 'above $71,500'], ['has held']),
+    'confirmed': (dict(rank=14, up=True, price=72900, trend_line=64000, now='2027-03-05'), 'Turning up from the bottom zone.', ['has held', 'Turns down', 'below $64,000'], ['so far']),
+    'middle_up': (dict(rank=48, up=True, price=118000, trend_line=97000, now='2028-05-19'), 'In the middle, heading up.', ['5% below'], ['low of', 'Low so far']),
+    'top': (dict(rank=97, up=True, price=243000, high=243000, high_date='2029-08-10', low=243000, low_date='2029-08-10', trend_line=196000, now='2029-08-10'), 'In the top zone.', ['highest close so far', 'Turns down'], ['below its', 'Low so far']),
+    'top_breaks': (dict(rank=83, up=False, price=188000, high=251000, high_date='2029-09-14', low=182000, low_date='2029-11-20', trend_line=214000, now='2029-11-30'), 'Turning down from the top zone.', ['25% below its Sep 2029 high', 'Turns up'], ['Low so far']),
+    'middle_down': (dict(rank=41, up=False, price=141000, high=251000, high_date='2029-09-14', low=139000, low_date='2030-03-02', trend_line=170000, now='2030-03-08'), 'In the middle, heading down.', ['Low so far $139,000'], ['has held']),
 }
 
 
@@ -53,6 +50,8 @@ class Sentence(unittest.TestCase):
             v = phase(name)
             with self.subTest(name):
                 self.assertEqual(v['head'], head)
+                self.assertLess(len(v['text']), 95)
+                self.assertLess(len(v['check']), 55)
                 whole = v['text'] + v['check']
                 for w in yes:
                     self.assertIn(w, whole)
@@ -103,6 +102,7 @@ class Fallback(unittest.TestCase):
         self.assertEqual(len(kept), len(m))
         self.assertEqual(s['date'], read_json(f'{ROOT}/seed/trend.json')['asof'])
         self.assertIn('p2v', s['late'])
+        self.assertTrue(all(title and status for _, title, status in s['cards']))
 
 
 if __name__ == '__main__':

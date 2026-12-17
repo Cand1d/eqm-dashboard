@@ -1,5 +1,5 @@
 'use strict';
-/* One page, one chart component. Every model arrives as a small JSON file when its row is opened:
+/* One page, one chart component. Every model arrives as a small JSON file when its chart scrolls into view:
    {title, asof, question, facts: [[label, text]], chart | table}. A new model needs no code here. */
 const $ = (q, el = document) => el.querySelector(q), T = s => Date.parse(s + 'T00:00:00Z');
 const COLOR = { ink: '#17212b', low: '#257de0', high: '#f47230', gray: '#98a4af', wave: '#b5820a' };
@@ -47,17 +47,17 @@ function strip() {
 }
 
 /* ---------- chart ---------- */
-function chart(el, o, range) {
-  const W = el.clientWidth, H = W < 560 ? 280 : 360, pts = o.unit === 'pts', L = pts ? 34 : 68, R = 10, top = 10, bottom = 26;
+function chart(el, o, range, small) {
+  const W = el.clientWidth, H = small ? 110 : W < 440 ? 240 : 300, pts = o.unit === 'pts', L = small ? 2 : pts ? 34 : 68, R = small ? 8 : 10, top = 10, bottom = small ? 8 : 26;
   const first = o.rows.find(r => r.slice(1).every(v => v != null)) || o.rows[0], lastRow = o.rows[o.rows.length - 1];
   let from = o.from || (o.ranges ? first[0] : o.rows[0][0]);
   if (range) { const d = new Date(T(lastRow[0])); d.setUTCFullYear(d.getUTCFullYear() - range); from = d.toISOString().slice(0, 10) > from ? d.toISOString().slice(0, 10) : from; }
   const x0 = T(from), x1 = T(o.to || lastRow[0]), rows = o.rows.filter(r => T(r[0]) >= x0 && T(r[0]) <= x1);
-  const vals = rows.flatMap(r => r.slice(1)).filter(v => v != null);
+  const series = small ? o.series.slice(0, 1) : o.series, vals = rows.flatMap(r => r.slice(1, series.length + 1)).filter(v => v != null);
   const lo = o.min != null ? o.min : Math.min(...vals) * .9, hi = o.max != null ? o.max : Math.max(...vals) * 1.15;
   const f = o.log ? Math.log10 : v => v, X = s => L + (T(s) - x0) / (x1 - x0) * (W - L - R);
   const Y = v => top + (1 - (f(Math.min(hi, Math.max(lo, v))) - f(lo)) / (f(hi) - f(lo))) * (H - top - bottom);
-  let ticks = o.ticks;
+  let ticks = small ? [] : o.ticks;
   if (!ticks) {
     const span = f(hi) - f(lo), steps = span > 2.2 ? [1] : span > .9 ? [1, 3] : span > .45 ? [1, 2, 3, 5, 7] : [1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9];
     ticks = [];
@@ -70,10 +70,10 @@ function chart(el, o, range) {
   const years = (x1 - x0) / 31557600000, step = W < 560 ? (years > 9 ? 4 : years > 4 ? 2 : 1) : years > 12 ? 2 : 1;
   for (let y = new Date(x0).getUTCFullYear() + 1; y <= new Date(x1).getUTCFullYear(); y++) {
     const p = X(y + '-01-01');
-    if (y % step === 0 && p < W - R - 12) g += `<text x="${p}" y="${H - 6}" text-anchor="middle">${y}</text><line x1="${p}" x2="${p}" y1="${H - bottom}" y2="${H - bottom + 4}" stroke="${COLOR.gray}"/>`;
+    if (!small && y % step === 0 && p < W - R - 12) g += `<text x="${p}" y="${H - 6}" text-anchor="middle">${y}</text><line x1="${p}" x2="${p}" y1="${H - bottom}" y2="${H - bottom + 4}" stroke="${COLOR.gray}"/>`;
   }
   if (o.line != null) g += `<line x1="${L}" x2="${W - R}" y1="${Y(o.line)}" y2="${Y(o.line)}" stroke="${MUTE}" stroke-width="1.5" stroke-dasharray="6 4"/>`;
-  for (let i = o.series.length; i > 0; i--) {                                          // the price goes on top
+  for (let i = series.length; i > 0; i--) {                                          // the price goes on top
     let d = '', pen = false;
     rows.forEach(r => { if (r[i] == null) return; d += (pen ? 'L' : 'M') + X(r[0]).toFixed(1) + ' ' + Y(r[i]).toFixed(1); pen = true; });
     g += `<path d="${d}" fill="none" stroke="${COLOR[o.series[i - 1][1]]}" stroke-width="${i === 1 ? 2 : 1.75}" stroke-linejoin="round"/>`;
@@ -88,7 +88,7 @@ function chart(el, o, range) {
     let k = 0; xs.forEach((v, i) => { if (Math.abs(v - t) < Math.abs(xs[k] - t)) k = i; });
     const r = rows[k], p = X(r[0]);
     cross.setAttribute('x1', p); cross.setAttribute('x2', p); cross.setAttribute('visibility', 'visible');
-    tip.innerHTML = `<b>${date(r[0])}</b>` + o.series.map((s, i) => r[i + 1] == null ? '' : `${esc(s[0])}: ${pts ? num(r[i + 1], 1) : usd(r[i + 1])}`).filter(Boolean).join('<br>');
+    tip.innerHTML = `<b>${date(r[0])}</b>` + series.map((s, i) => r[i + 1] == null ? '' : `${esc(s[0])}: ${pts ? num(r[i + 1], 1) : usd(r[i + 1])}`).filter(Boolean).join('<br>');
     tip.style.display = 'block';
     const w = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(p + 12 + w > W ? p - w - 12 : p + 12, W - w)) + 'px';
   };
@@ -98,60 +98,84 @@ function chart(el, o, range) {
 const legend = o => '<div class="legend">' + [...o.series.map(s => ['', COLOR[s[1]], s[0]]), ...(o.band_names || []).map(b => ['band', WASH[b[1]], b[0]]), ...(o.dot_names || []).map(b => ['dot', COLOR[b[1]], b[0]])]
   .map(([k, c, n]) => `<span><i class="${k}" style="background:${c}"></i>${esc(n)}</span>`).join('') + '</div>';
 function table(t) {
-  if (!t.grid) return `<div class="log"><table><tr>${t.head.map(h => `<th>${h}</th>`).join('')}</tr>${t.rows.map(r => `<tr>${r.map((c, i) => `<td${i ? ` data-l="${t.head[i]}"` : ''}>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div><div style="height:18px"></div>`;
+  if (!t.grid) return `<div class="log"><table><tr>${t.head.map(h => `<th>${h}</th>`).join('')}</tr>${t.rows.map(r => `<tr>${r.map((c, i) => `<td${i ? ` data-l="${t.head[i]}"` : ''}>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>`;
   return `<div class="scroll"><table class="num"><tr>${t.head.map(h => `<th>${h}</th>`).join('')}</tr>${t.grid.map(r => `<tr><td>${r[0][0]}</td>${r.map(([y, v, done]) => v == null ? `<td style="color:${MUTE}">${y}</td>` : `<td style="background:var(--${v < 0 ? 'highwash' : 'lowwash'})">${pct(v)}${done ? '' : ' so far'}</td>`).join('')}</tr>`).join('')}</table></div>`;
 }
 
-/* ---------- panels ---------- */
+/* ---------- cards: title, one status, chart; everything else behind the i ---------- */
 let draws = [];                                                                         // redraw on resize
-async function model(el, path, id) {
-  el.innerHTML = '<p class="asof">Loading</p>';
-  let m;
-  try { m = await load(path); } catch (e) { el.innerHTML = '<p>The data did not load. Please try again.</p>'; return; }
-  const c = m.chart, late = SUMMARY.late[id];
-  el.innerHTML = `<p class="question">${esc(m.question)}</p>` + (c && c.ranges ? `<div class="mini">${[['2 years', 2], ['5 years', 5], ['All', 0]].map(([n, v]) => `<button data-r="${v}" aria-pressed="${!v}">${n}</button>`).join('')}</div>` : '')
-    + (c ? '<div class="plot"></div>' + legend(c) : table(m.table)) + `<dl>${m.facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`
-    + `<p class="asof">Data to ${date(m.asof)}${late ? '. A source did not answer, this is the last good version' : ''}.</p>`;
-  if (!c) return;
-  const plot = $('.plot', el); let range = 0;
-  const draw = () => { if (plot.isConnected && plot.clientWidth) chart(plot, c, range); };
-  el.querySelectorAll('.mini button').forEach(b => b.onclick = () => { range = +b.dataset.r; el.querySelectorAll('.mini button').forEach(x => x.setAttribute('aria-pressed', x === b)); draw(); });
-  draws = draws.filter(d => d.el.isConnected).concat({ el: plot, draw }); draw();
+function draw(plot, o, range, small) {
+  const fn = r => { if (r !== undefined) range = r; if (plot.isConnected && plot.clientWidth) chart(plot, o, range, small); };
+  draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); return fn;
 }
 let n = 0;
-function row(parent, cls, inner, open) {
-  const d = document.createElement('div'), id = 'p' + (++n); d.className = 'item';
-  d.innerHTML = `<button class="row ${cls}" aria-expanded="false" aria-controls="${id}">${inner}<i></i></button><div class="panel" id="${id}" hidden></div>`;
-  const b = $('.row', d), p = $('.panel', d);
-  b.onclick = () => { const on = p.hidden; p.hidden = !on; b.setAttribute('aria-expanded', on); if (on && !p.firstChild) open(p); else if (on) draws.forEach(x => x.draw()); };
-  parent.appendChild(d); return b;
+async function fill(el, path, id) {
+  let m;
+  try { m = await load(path); } catch (e) { $('.body', el).innerHTML = '<p class="status">The chart did not load. Please reload the page.</p>'; return; }
+  const c = m.chart, late = SUMMARY.late[id], b = $('.body', el), info = $('.info', el);
+  b.innerHTML = (c && c.ranges ? `<div class="mini">${[['2 years', 2], ['5 years', 5], ['All', 0]].map(([t, v]) => `<button data-r="${v}" aria-pressed="${!v}">${t}</button>`).join('')}</div>` : '') + (c ? '<div class="plot"></div>' + legend(c) : table(m.table));
+  info.innerHTML = `<p>${esc(m.question)}</p><dl>${m.facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="asof">Data to ${date(m.asof)}${late ? '. A source did not answer, this is the last good version' : ''}.</p>`;
+  if (!c) return;
+  const redraw = draw($('.plot', b), c, 0);
+  b.querySelectorAll('.mini button').forEach(q => q.onclick = () => { b.querySelectorAll('.mini button').forEach(x => x.setAttribute('aria-pressed', x === q)); redraw(+q.dataset.r); });
 }
-const rowsById = {};
-SUMMARY.groups.forEach(g => {
-  rowsById[g.id] = row($('#groups'), '', `<span><b>${g.name}</b><span>${g.question}</span></span><span class="said">${esc(g.said[0])}<span>${esc(g.said[1])}</span></span>`, p => {
-    const show = k => { p.querySelectorAll('.pills button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === k)); model($('.body', p), `data/${k}.json`, k); };
-    p.innerHTML = (g.models.length > 1 ? `<div class="pills">${g.models.map(([k, t]) => `<button data-m="${k}" aria-pressed="false">${t}</button>`).join('')}</div>` : '') + '<div class="body"></div>';
-    p.querySelectorAll('.pills button').forEach(b => b.onclick = () => show(b.dataset.m));
-    show(g.models[0][0]);
-  });
+function card(parent, title, status, path, id, wait) {
+  const el = document.createElement('section'), k = 'i' + (++n); el.className = 'card'; el.id = id || '';
+  el.innerHTML = `<header><h2>${esc(title)}</h2><button class="i" aria-expanded="false" aria-controls="${k}" aria-label="About ${esc(title)}"><span>i</span></button></header>${status ? `<p class="status">${esc(status)}</p>` : ''}<div class="info" id="${k}" hidden></div><div class="body"></div>`;
+  const q = $('.i', el), info = $('.info', el);
+  q.onclick = () => { info.hidden = !info.hidden; q.setAttribute('aria-expanded', !info.hidden); };
+  parent.appendChild(el);
+  const go = () => fill(el, path, id);
+  if (wait) whenSeen(el, go); else go();
+  return el;
+}
+/* load a chart shortly before it scrolls into view */
+const seen = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seen.unobserve(e.target); e.target.go(); } }), { rootMargin: '250px' }) : null;
+const whenSeen = (el, go) => { if (seen) { el.go = go; seen.observe(el); } else go(); };
+
+SUMMARY.cards.forEach(([id, title, status]) => card($('#cards'), title, status, `data/${id}.json`, id, true));
+SUMMARY.coins.forEach(c => {
+  const el = document.createElement('section'); el.className = 'coin';
+  el.innerHTML = `<h2>${c.name} <span>${usd(c.price)}</span></h2><p class="status"><span>${pct(c.from_high)} from high</span>${c.calibrated ? ` <span>EQM ${num(c.risk, 1)}</span>` : ''}</p><div class="plot"></div>`;
+  $('#coins').appendChild(el);
+  whenSeen(el, () => load(`data/${c.model}.json`).then(m => draw($('.plot', el), m.chart, 0, true)).catch(() => {}));
 });
-SUMMARY.coins.forEach(c => row($('#coins'), 'coin', `<b>${c.name}</b><span>${usd(c.price)}</span><span class="m">${pct(c.from_high)} from high</span><small>${c.calibrated ? `EQM ${num(c.risk, 1)}` : ''}</small>`,
-  p => { p.innerHTML = '<div class="body"></div>'; model($('.body', p), `data/${c.model}.json`, c.model); }));
-rowsById.archive = row($('#archive'), '', '<span><b>Archive</b><span>Ideas and assets no longer updated</span></span><span></span>', async p => {
-  p.className = 'panel old';
-  const a = await load('archive/index.json');
-  p.innerHTML = '<div></div>';
-  a.ideas.forEach(i => row(p.firstChild, '', `<span><b>${i.title}<small>${i.why}</small></b></span>`, q => {
-    q.innerHTML = `<p>${esc(i.text)}</p><p class="asof">As of ${date(a.asof)}.</p>${i.image ? `<img loading="lazy" alt="How ${esc(i.title)} looked" src="${i.image.startsWith('data:') ? i.image : 'archive/' + i.image}">` : ''}`; }));
-  row(p.firstChild, '', `<span><b>Stocks, metals, ETH and DOGE<small>${a.assets.length} assets</small></b></span>`, q => {
-    q.innerHTML = `<p style="margin-bottom:12px">${esc(a.assets_note)}</p><div class="scroll"><table><tr><th>Asset</th><th>Price</th><th>EQM risk</th><th>Model</th><th>Last update</th></tr>${a.assets.map(([k, name, pr, r, s, d]) => `<tr><td><button data-a="${k}">${name}</button></td><td>${usd(pr)}</td><td>${num(r, 1)}</td><td>${s}</td><td>${date(d)}</td></tr>`).join('')}</table></div><div class="body"></div>`;
-    q.querySelectorAll('button[data-a]').forEach(b => b.onclick = () => model($('.body', q), `archive/${b.dataset.a.toLowerCase()}.json`, b.dataset.a).then(() => $('.body', q).scrollIntoView({ block: 'nearest' })));
+
+/* ---------- second row: smaller views and the archive ---------- */
+async function archive(el) {
+  el.innerHTML = '<section class="card old"><header><h2>Archive</h2></header><div class="list"></div><div class="one"></div></section>';
+  const a = await load('archive/index.json'), one = $('.one', el);
+  $('.list', el).innerHTML = `<p class="asof">No longer updated, as of ${date(a.asof)}.</p><div class="pills">${a.ideas.map((i, k) => `<button data-i="${k}">${esc(i.title)}</button>`).join('')}</div><div class="pills">${a.assets.map(([k, name, , r]) => `<button data-a="${k.toLowerCase()}">${esc(name)}</button>`).join('')}</div>`;
+  el.querySelectorAll('.list button').forEach(b => b.onclick = () => {
+    el.querySelectorAll('.list button').forEach(x => x.setAttribute('aria-pressed', x === b)); one.innerHTML = '';
+    if (b.dataset.a) { const x = a.assets.find(q => q[0].toLowerCase() === b.dataset.a); card(one, x[1], `${usd(x[2])}, EQM risk ${num(x[3], 1)}, ${x[4]}, ${date(x[5])}`, `archive/${b.dataset.a}.json`); return; }
+    const i = a.ideas[+b.dataset.i];
+    one.innerHTML = `<h2>${esc(i.title)}</h2><p class="status">${esc(i.text)}</p>${i.image ? `<img alt="How ${esc(i.title)} looked" src="${i.image.startsWith('data:') ? i.image : 'archive/' + i.image}">` : ''}`;
   });
-});
-const late = Object.entries(SUMMARY.late).map(([k, d]) => { const t = SUMMARY.groups.flatMap(g => g.models).find(m => m[0] === k); return `${t ? t[1] : k.replace('eqm-', '').toUpperCase()} (${date(d)})`; });
-if (late.length) $('#late').textContent = `Not refreshed today: ${late.join(', ')}.`;
+}
+const more = $('#more'), extra = $('#extra');
+more.innerHTML = [...SUMMARY.more, ['archive', 'Archive']].map(([id, t]) => `<button data-m="${id}" aria-pressed="false">${t}</button>`).join('');
+function show(id, jump) {
+  const b = $(`[data-m="${id}"]`, more); if (!b) return;
+  const on = b.getAttribute('aria-pressed') === 'true';
+  more.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b && !on)); extra.innerHTML = '';
+  if (on) return;
+  if (id === 'archive') archive(extra);
+  else if (id === 'eqm') {
+    const coins = ['BTC', ...SUMMARY.coins.map(c => c.name)];
+    extra.innerHTML = `<div class="mini coinpick">${coins.map(c => `<button data-c="${c}">${c}</button>`).join('')}</div><div class="slot"></div>`;
+    const pick = c => { extra.querySelectorAll('.coinpick button').forEach(x => x.setAttribute('aria-pressed', x.dataset.c === c)); $('.slot', extra).innerHTML = ''; card($('.slot', extra), `EQM risk ${c}`, '', `data/eqm-${c.toLowerCase()}.json`, `eqm-${c.toLowerCase()}`); };
+    extra.querySelectorAll('.coinpick button').forEach(b => b.onclick = () => pick(b.dataset.c)); pick('BTC');
+  } else card(extra, b.textContent, '', `data/${id}.json`, id);
+  if (jump) more.scrollIntoView();
+}
+more.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.m));
+
+const names = Object.fromEntries([...SUMMARY.cards, ...SUMMARY.more]);
+const late = Object.entries(SUMMARY.late).map(([k, d]) => `${names[k] || k.replace('eqm-', '').toUpperCase()} (${date(d)})`);
+if (late.length) $('#late').textContent = `Not refreshed today: ${late.join(', ')}. `;
 strip();
 let width = innerWidth;
-addEventListener('resize', () => { if (innerWidth === width) return; width = innerWidth; strip(); draws.forEach(d => d.draw()); });
-const open = () => { const [g, m] = location.hash.slice(1).split('/'), b = rowsById[g]; if (!b) return; if (b.getAttribute('aria-expanded') !== 'true') b.click(); if (m) { const q = $(`[data-m="${m}"]`); if (q) q.click(); } b.scrollIntoView(); };
-open(); addEventListener('hashchange', open);
+addEventListener('resize', () => { if (innerWidth === width) return; width = innerWidth; strip(); draws.forEach(d => d.fn()); });
+const hash = () => { const id = location.hash.slice(1); if (id && !document.getElementById(id)) show(id, true); };
+hash(); addEventListener('hashchange', hash);

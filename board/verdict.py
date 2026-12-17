@@ -1,14 +1,13 @@
-"""The sentence at the top of the page. It follows from three readings only:
+"""The answer at the top of the page. It follows from two readings only:
 
   zone       Price-to-Volatility rank: under 25 bottom zone, 25 to 75 middle, 75 and over top zone (the chart's own lines)
   direction  last Friday close above or below BTC's 20-week average
-  clock      whether the halving clock's window says the same
 
-Financial conditions add a remark, they never change the zone. The wave, the low line and EQM do not enter.
+The halving clock, financial conditions, the wave, the low line and EQM do not enter; they stand next to it as charts.
 """
 import pandas as pd
 
-from .common import day, month, usd
+from .common import month, usd
 
 HEAD = {('low', False): 'In the bottom zone.', ('low', True): 'Turning up from the bottom zone.',
         ('mid', True): 'In the middle, heading up.', ('mid', False): 'In the middle, heading down.',
@@ -20,27 +19,15 @@ def zone(rank):
     return 'low' if rank < 25 else 'high' if rank >= 75 else 'mid'
 
 
-def verdict(rank, up, trend_line, price, high, high_date, low, low_date, windows, tight, now):
-    """windows: {'low': [from, to], 'top': [from, to]} of the halving clock. low: lowest close since the high."""
-    z, now = zone(rank), pd.Timestamp(now)
-    fall = 1 - price / high
-    s = []
-    if fall < 0.005:
-        s.append(f'BTC is at {usd(price)}, its highest close so far.' if price >= high else f'BTC is at {usd(price)}, right at its high.')
+def verdict(rank, up, trend_line, price, high, high_date, low, low_date, now):
+    """low: lowest close since the high. Returns the headline, one line on the price and the next check."""
+    z, now, low_date = zone(rank), pd.Timestamp(now), pd.Timestamp(low_date)
+    if price >= high * 0.995:
+        text = f'BTC {usd(price)}, ' + ('its highest close so far.' if price >= high else 'right at its high.')
     else:
-        s.append(f'BTC is at {usd(price)}, {fall:.0%} below its high of {month(high_date)}.')
+        text = f'BTC {usd(price)}, {1 - price / high:.0%} below its {month(high_date)} high.'
     if 1 - low / high >= 0.40 and (z == 'low' or not up):    # only a fall of cycle size has a low worth naming
-        s.append(f'The low of {usd(low)} on {day(low_date)} ' + ('has held, and BTC is back above its 20-week average.' if up else 'is not confirmed yet.'))
-    opened = [k for k in ('low', 'top') if pd.Timestamp(windows[k][0]) <= now <= pd.Timestamp(windows[k][1])]
-    k = opened[0] if opened else min(('low', 'top'), key=lambda q: windows[q][0])
-    if opened:
-        fits = (k == 'low' and z == 'low') or (k == 'top' and z == 'high')
-        s.append(f"The halving clock {'agrees' if fits else 'is ahead of the price' if z == 'mid' else 'says otherwise'}: its {k} window is open until {month(windows[k][1])}.")
-    else:
-        s.append(f"The halving clock has its next {k} window from {month(windows[k][0])}.")
-    check = f"Next check: a weekly close {'below' if up else 'above'} the 20-week average, now {usd(trend_line)}."
-    if tight is not None and tight < 50:
-        check += ' Financial conditions are loose, a poor time to add.'
-    elif tight is not None:
-        check += ' Financial conditions are no reason to hold back.'
-    return {'zone': z, 'name': NAME[z], 'up': up, 'head': HEAD[(z, up)], 'text': ' '.join(s), 'check': check}
+        when = f'{low_date:%b}\u00a0{low_date.day}' + (f', {low_date.year}' if (now - low_date).days > 300 else '')
+        text += f' The low of {usd(low)} on {when} has held.' if up else f' Low so far {usd(low)} on {when}.'
+    check = f"Turns {'down' if up else 'up'} on a weekly close {'below' if up else 'above'} {usd(trend_line)}."
+    return {'zone': z, 'name': NAME[z], 'up': up, 'head': HEAD[(z, up)], 'text': text, 'check': check}
