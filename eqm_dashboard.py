@@ -1510,25 +1510,63 @@ def build_idea_erfm(close_fallback=None, cfg=IDEA_ERFM, wk=None, cm=None):
             'zoom_from': (pd.Timestamp(cfg['cycle_top']) - pd.Timedelta(days=90)).strftime('%Y-%m-%d')}
 
 
-# Idea: a "Price-to-Volatility" percentile (rebuilt from a shared chart without source or formula, 2026-12-12).
-# The chart's gridlines are in-sample quantiles of a raw number, and its line is matched about equally well by two
-# builds (BT0126): the log gap of price to its 2,000-day average over the standard deviation of the log price in
-# that window (drawn here: trailing data only, no fit), and the gap to an expanding log-log trend over two-year
-# return volatility. Rank correlation with the digitized chart 0.94, mean gap 7.6 percentile points, same colour
-# band on 72% of days. Bands are ranks over the whole chart, as in the original; the note scores what followed
-# with the rank as it stood on each day. BT0126: a cycle gauge that moves with the EQM risk (rank corr 0.85), red
-# months before the tops, the long window does the work and the volatility term adds nothing.
+# Idea: the "Price-to-Volatility" percentile. Added 2026-12-12 as an approximation of a shared chart without a formula
+# (BT0126); on 2026-12-17 its author, Plan C, published the formula on X, and the idea now uses it (BT0130):
+#   V = [m ln(P/A) + ln(P/ATH)] / sigma
+# A: EMA of the log price, one step per 144 blocks, smoothing 2 / (half the chain's age in steps + 1). m: weighted share
+# of steps priced above the all-time high of 365 steps earlier, half-life 365 steps. sigma: volatility of daily log
+# returns, half-life 730 days. Not stated in the post, found by matching the five readings published with it: the
+# smoothing above, the first 365 steps count as "above", sigma starts from the variance of the first 730 returns. With
+# hourly closes that gives A within 0.06% and sigma to the printed decimal at all five, and the percentile of the
+# 12-17 chart (0.07). Here on daily closes: median gap to the hourly build 0.6 percentile points, up to 3.5 on 99% of days.
+# The percentile is a rank over the whole chart, as in the original, so it uses hindsight; the note scores what
+# followed with the rank as it stood on each day. The author calls the formula improved and may still change it.
 
 IDEA_PRICE_VOL = {
     'title': 'BTC Price-to-Volatility',
-    'source': 'rebuilt from a shared chart, 2026-12-12',
-    'window': 2000,                    # days, for both the average and the standard deviation of the log close
-    'min_history': 200,
-    'display_start': '2011-11-11',     # where the chart starts
+    'source': 'formula by Plan C, published on X on 2026-12-17; own rebuild',
+    'age_share': 0.5,                  # EMA length as a share of the chain's age in steps
+    'ath_lag': 365,                    # steps
+    'maturity_halflife': 365,          # steps
+    'vol_halflife': 730,               # days
+    'vol_seed': 730,                   # days whose variance starts the volatility
+    'display_start': '2011-11-18',     # where the author's chart, and so the rank, starts
     'real_time_from': '2015-01-01',    # forward returns are scored from here, on the rank as seen at the time
-    'bands': [(25, 'blue'), (50, 'green'), (75, 'yellow'), (95, 'orange'), (100, 'red')],
-    'extreme': (5, 95),                # episodes under / over these real-time percentiles
+    'bands': [(25, 'blue'), (50, 'green'), (75, 'yellow'), (99, 'orange'), (100, 'red')],
+    'extreme': (5, 99),                # the author's bottom and top zones, on the real-time rank
 }
+
+
+def _price_vol_series(px, heights, cfg):
+    """Daily V with its parts. px: daily closes without gaps; heights: block height at each close."""
+    lp = np.log(px)
+    ath = lp.cummax()
+    h = heights.reindex(heights.index.union(px.index)).interpolate('time').reindex(px.index)
+    last = heights.index[-1]
+    late = px.index > last                                          # feed behind or down: 144 blocks a day
+    h[late] = float(heights.iloc[-1]) + 144.0 * (px.index[late] - last).days
+    step = (h // 144).astype(int).values
+    lag, d = cfg['ath_lag'], 0.5 ** (1 / cfg['maturity_halflife'])
+    avg, num, den = lp.iloc[0], 0.0, 0.0
+    ath_at = []                                                     # the all-time high as it stood at each step
+    A, M = np.empty(len(px)), np.empty(len(px))
+    k = step[0] - 1
+    for i in range(len(px)):
+        y, top = lp.iat[i], ath.iat[i]
+        while k < step[i]:                                          # usually one step a day, at times none or two
+            k += 1
+            avg += min(1.0, 2 / (cfg['age_share'] * k + 1)) * (y - avg)
+            ath_at.append(top)
+            above = 1.0 if len(ath_at) <= lag else float(y > ath_at[-1 - lag])
+            num, den = num * d + above, den * d + 1
+        A[i], M[i] = avg, num / den if den else 1.0
+    r = lp.diff().dropna()
+    n = cfg['vol_seed']
+    s0 = float(r.iloc[:n].var())
+    var = pd.concat([pd.Series([s0], index=[r.index[n - 1]]), r.iloc[n:] ** 2]).ewm(halflife=cfg['vol_halflife'], adjust=False).mean()
+    sig = np.sqrt(var).reindex(px.index).fillna(s0 ** 0.5)
+    return pd.DataFrame({'v': (M * (lp - A) + (lp - ath)) / sig, 'avg': np.exp(A), 'm': M, 'dd': np.exp(lp - ath) - 1,
+                         'vol': sig * 365 ** 0.5})
 
 
 def _late_ideas(close, wk, builders):
@@ -1545,28 +1583,27 @@ def _late_ideas(close, wk, builders):
     return out
 
 
-def build_idea_price_vol(close_fallback=None, cfg=IDEA_PRICE_VOL, wk=None):
+def build_idea_price_vol(close_fallback=None, cfg=IDEA_PRICE_VOL, wk=None, heights=None):
     if close_fallback is None or not len(close_fallback):
         return None
     px = close_fallback.astype(float).sort_index()
     px = px[~px.index.duplicated(keep='last')]
     px = px.reindex(pd.date_range(px.index[0], px.index[-1], freq='D')).ffill()
-    n, mp = cfg['window'], cfg['min_history']
-    lp = np.log(px)
-    z_all = ((lp - np.log(px.rolling(n, min_periods=mp).mean())) / lp.rolling(n, min_periods=mp).std()).dropna()
-    z = z_all.loc[pd.Timestamp(cfg['display_start']):]
-    if len(z) < 1500:
+    if len(px) < cfg['vol_seed'] + 1500:
         return None
+    lp = np.log(px)
+    parts = _price_vol_series(px, fetch_block_heights() if heights is None else heights, cfg)
+    z = parts['v'].loc[pd.Timestamp(cfg['display_start']):]
     cuts = [b for b, _ in cfg['bands']]
     names = [c for _, c in cfg['bands']]
     q = [float(z.quantile(c / 100)) for c in cuts[:-1]]             # the gridlines: quantiles over the whole chart
     pct = z.rank(pct=True) * 100                                    # as in the chart: a rank with hindsight
     band_of = lambda p: int(np.searchsorted(cuts[:-1], p, side='right'))
     band = pct.map(band_of)
-    a = z_all.values                                                # the rank as it stood on each day
-    rt = pd.Series([float(np.mean(a[:i + 1] <= a[i])) * 100 for i in range(len(a))], index=z_all.index)
+    a = z.values                                                    # the rank as it stood on each day
+    rt = pd.Series([float(np.mean(a[:i + 1] <= a[i])) * 100 for i in range(len(a))], index=z.index)
 
-    # what followed, by band, on the real-time rank (BT0126 B1)
+    # what followed, by band, on the real-time rank (BT0130 B4)
     rts = rt.loc[pd.Timestamp(cfg['real_time_from']):]
     f365 = (lp.shift(-365) - lp).reindex(rts.index)
     rb = rts.map(band_of)
@@ -1576,7 +1613,7 @@ def build_idea_price_vol(close_fallback=None, cfg=IDEA_PRICE_VOL, wk=None):
         after.append({'band': names[i], 'mean': float(np.expm1(x.mean())) if len(x) else None,
                       'up': float((x > 0).mean()) if len(x) else None, 'n': int(len(x))})
 
-    # episodes under / over the extremes on the real-time rank, days less than 180 apart merged (BT0126 B2)
+    # episodes under / over the extremes on the real-time rank, days less than 180 apart merged (BT0130 B2)
     def episodes(flag, low):
         eps = []
         for d in flag.index[flag.values]:
@@ -1602,13 +1639,15 @@ def build_idea_price_vol(close_fallback=None, cfg=IDEA_PRICE_VOL, wk=None):
     streak = int(np.argmin(same)) if not same.all() else len(same)
     since = z.index[len(z) - streak]
     lower = z.iloc[:-1][z.iloc[:-1] <= z.iloc[-1]]
-    labels = ['under 25', '25 to 50', '50 to 75', '75 to 95', 'over 95']
+    labels = ['under 25', '25 to 50', '50 to 75', '75 to 99', 'over 99']
     status = {'price': float(px.iloc[-1]), 'date': today.strftime('%Y-%m-%d'), 'pct': float(pct.iloc[-1]),
               'pct_rt': float(rt.iloc[-1]), 'z': float(z.iloc[-1]), 'band': names[b_now], 'band_label': labels[b_now],
               'since': since.strftime('%Y-%m-%d'), 'days_in_band': streak,
               'last_as_low': lower.index[-1].strftime('%Y-%m-%d') if len(lower) else None,
               'days_lower': int(len(lower)), 'days_total': int(len(z)),
-              'zone_label': f"{pct.iloc[-1]:.1f}th percentile ({labels[b_now]})"}
+              'avg': float(parts['avg'].iloc[-1]), 'dd': float(parts['dd'].iloc[-1]), 'm': float(parts['m'].iloc[-1]),
+              'vol': float(parts['vol'].iloc[-1]),
+              'zone_label': f"{pct.iloc[-1]:.2f}th percentile ({labels[b_now]})"}
 
     pc = lambda v: f"{v:+.0%}".replace('-', '&minus;')
     sw = {'blue': '#4a9eff', 'green': '#00e676', 'yellow': '#ffd54f', 'orange': '#ff9800', 'red': '#ff5252'}
@@ -1618,22 +1657,24 @@ def build_idea_price_vol(close_fallback=None, cfg=IDEA_PRICE_VOL, wk=None):
                        for e in ep_hi)
     lo_txt = '; '.join(f"{e['first'][:7]} at ${e['price']:,.0f}, then {pc(e['move'])} to the lowest close "
                        + (f"{e['move_days']} days later" if e['done'] else 'so far') for e in ep_lo)
-    note = ("The chart came without a formula, so this is a rebuild: the log of BTC's close over its "
-            f"{n:,}-day average, divided by the standard deviation of the log close over the same {n:,} days. "
-            "Lines and colours are that number's 25/50/75/95% quantiles over the whole chart, as in the original, so a "
-            f"percentile here is a rank with hindsight; ranked only against its own past, today reads {rt.iloc[-1]:.1f}. "
-            "Against the original (BT0126): rank correlation 0.94, mean gap 7.6 percentile points, same colour on 72% of "
-            "days, same highest (Dec 2017) and lowest (Dec 2026) reading; a second build, the gap to a fitted trend over "
-            "two-year volatility, fits as well, and the picture cannot tell them apart. What followed, by the colour "
-            f"seen at the time (from {cfg['real_time_from'][:4]}; mean 365-day return / share of days that ended higher): "
-            f"{after_txt}. It marks a zone, not the turn. Over {hi_thr}, first days: {hi_txt or 'none'}. Under {lo_thr}: "
-            f"{lo_txt or 'none'}; the 2018 low only reached 20. Three cycles: a signal shifted by a year or more does "
-            "as well in about one try in five. The long window does the work (with one or two years the sorting is "
-            "gone) and the volatility term adds nothing over the plain gap to trend. It moves with the EQM risk (rank "
-            f"correlation 0.85) and against Conditions Tightness (&minus;0.57) &mdash; {cfg['source']} &mdash; "
-            "refreshes daily &mdash; an idea, not a validated signal")
+    note = ("V = [m &middot; ln(P/A) + ln(P/ATH)] / &sigma;, the formula Plan C published on X on 2026-12-17, rebuilt here; until then this idea was "
+            "an approximation. A is an average of the log price that lengthens with the chain's age, m the recent share of "
+            "time spent above the high of a year earlier, &sigma; the volatility of daily returns (half-life two years). "
+            f"Today: A ${status['avg']:,.0f}, m {status['m']:.2f}, &sigma; {status['vol']:.0%} a year, {pc(status['dd'])} from the "
+            "highest close. With hourly prices the rebuild matches A and &sigma; at all five published dates and the percentile of "
+            "the chart that came with the formula (BT0130); this page uses daily closes, half a point off on a typical day. "
+            "Colours are ranks over the whole chart, as in the original, so they use hindsight; ranked only against its "
+            f"own past, today reads {rt.iloc[-1]:.2f}. What followed, by the colour seen at the time (from "
+            f"{cfg['real_time_from'][:4]}; mean 365-day return / share of days that ended higher): {after_txt}. "
+            f"Over {hi_thr} at the time, first days: {hi_txt or 'none'}. Under {lo_thr}: {lo_txt or 'none'}. "
+            "Read the fit to the tops with care: the formula was settled in December 2026 with all of them known, an earlier "
+            "version also turned red in spring 2021 and summer 2025, and with nearby settings all four tops pass 99 in one "
+            "case out of seven. Low against high readings sort the following year in every setting tried, but on three "
+            "cycles: shifted signals do as well in about one try in six. Red has come 76,000 to 80,000 blocks after the "
+            "last three halvings, the same window the halving clock gives. Rank correlation with the EQM risk 0.85, with "
+            f"the earlier approximation 0.94 &mdash; {cfg['source']} &mdash; refreshes daily &mdash; an idea, not a validated signal")
     r3 = lambda v: round(float(v), 3)
-    data = [[d.strftime('%Y-%m-%d'), r3(zv), round(float(p), 1), round(float(pr), 2 if pr < 100 else 0), int(b)]
+    data = [[d.strftime('%Y-%m-%d'), r3(zv), round(float(p), 2), round(float(pr), 2 if pr < 100 else 0), int(b)]
             for d, zv, p, pr, b in zip(z.index, z.values, pct.values, px.reindex(z.index).values, band.values)]
     return {'kind': 'pricevol', 'title': cfg['title'], 'source': cfg['source'], 'note': note, 'data': data,
             'lines': [{'pct': c, 'z': r3(v)} for c, v in zip(cuts[:-1], q)], 'bands': names,
@@ -2199,8 +2240,8 @@ function renderCycleLowsIdea(IDEA) {
   }, true);
 }
 function renderPriceVolIdea(IDEA) {
-  // top: the rebuilt price-to-volatility number, coloured by its percentile band, with the quantile lines of the
-  // shared chart; bottom: BTC in the same colours. Text in the plot: the line labels and today's reading only
+  // top: the price-to-volatility number V, coloured by its percentile band, with the quantile lines of the
+  // original chart; bottom: BTC in the same colours. Text in the plot: the line labels and today's reading only
   // (Chris 2026-12-02); the evidence is in the note
   const st = IDEA.status, D = IDEA.data;
   const narrow = ideaChart.getWidth() < 900;
@@ -2208,12 +2249,14 @@ function renderPriceVolIdea(IDEA) {
   const usd = v => v >= 1e6 ? '$' + (v / 1e6).toFixed(2) + 'M'
     : v >= 1e3 ? '$' + (v / 1e3).toFixed(v >= 1e5 ? 0 : 1) + 'K' : '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
   const ms = s => new Date(s + 'T00:00:00Z').getTime();
-  const ord = v => v.toFixed(1) + 'th percentile';
+  const pv = v => v.toFixed(v < 1 || v > 99 ? 2 : 1);
+  const ord = v => pv(v) + 'th percentile';
   document.getElementById('idea-status').innerHTML = `
     <div class="info-item"><span class="info-label">Idea </span><span class="info-value">${IDEA.title}</span></div>
     <div class="info-item"><span class="info-label">BTC </span><span class="info-value">${usd(st.price)}</span></div>
     <div class="info-item"><span class="info-label">Now </span><span class="info-value" style="color:${COL[st.band]}">${ord(st.pct)}</span><span class="info-label"> &middot; ${st.band_label} since ${st.since}</span></div>
-    <div class="info-item"><span class="info-label">Ranked against its own past </span><span class="info-value">${st.pct_rt.toFixed(1)}</span></div>
+    <div class="info-item"><span class="info-label">Ranked against its own past </span><span class="info-value">${pv(st.pct_rt)}</span></div>
+    <div class="info-item"><span class="info-label">Long-run average </span><span class="info-value">${usd(st.avg)}</span><span class="info-label"> &middot; BTC ${(st.price / st.avg).toFixed(2)}&times; &middot; ${(st.dd * 100).toFixed(0).replace('-', '−')}% from high</span></div>
     <div class="info-item"><span class="info-label">${st.days_lower ? 'Lower on ' + st.days_lower + ' of ' + st.days_total.toLocaleString('en-US') + ' days, last ' + st.last_as_low : 'Lowest reading of the chart'}</span></div>
     <div class="info-item"><span class="info-label">${st.date}</span></div>`;
 
@@ -2274,7 +2317,7 @@ function renderPriceVolIdea(IDEA) {
                   label: {show: true, position: 'end', color: '#aaa', fontSize: fs, distance: 6}}},
       ...btcLines,
       {name: 'Now', type: 'scatter', silent: true, z: 6, symbolSize: narrow ? 7 : 9, data: [[tNow, st.z]], itemStyle: {color: '#fff'},
-       label: {show: true, position: 'right', distance: 8, color: '#fff', fontSize: fs, formatter: st.pct.toFixed(1)}},
+       label: {show: true, position: 'right', distance: 8, color: '#fff', fontSize: fs, formatter: pv(st.pct)}},
       {name: 'Now', type: 'scatter', silent: true, z: 6, xAxisIndex: 1, yAxisIndex: 1, symbolSize: narrow ? 7 : 9,
        data: [[tNow, st.price]], itemStyle: {color: '#fff'},
        label: {show: true, position: 'right', distance: 8, color: '#fff', fontSize: fs, formatter: usd(st.price)}}
