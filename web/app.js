@@ -65,13 +65,14 @@ function chart(el, o, range, small) {
   }
   const label = v => pts ? num(v) : v === 0 ? '$0' : '$' + num(v, v < 1 ? (v < .1 ? 2 : 1) : v < 10 && v % 1 ? 1 : 0);
   let g = '';
-  (o.bands || []).forEach(([a, b, c, pale]) => { if (T(b) > x0 && T(a) < x1) { const p = X(T(a) < x0 ? from : a); g += `<rect x="${p}" y="${top}" width="${Math.max(2, Math.min(X(b), W - R) - p)}" height="${H - top - bottom}" fill="${WASH[c]}"${pale ? ' opacity=".6"' : ''}/>`; } });
+  (o.bands || []).forEach(([a, b, c]) => { if (T(b) > x0 && T(a) < x1) { const p = X(T(a) < x0 ? from : a); g += `<rect x="${p}" y="${top}" width="${Math.max(2, Math.min(X(b), W - R) - p)}" height="${H - top - bottom}" fill="${WASH[c]}"/>`; } });
   ticks.forEach(v => { g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${label(v)}</text>`; });
   const years = (x1 - x0) / 31557600000, step = W < 560 ? (years > 9 ? 4 : years > 4 ? 2 : 1) : years > 12 ? 2 : 1;
   for (let y = new Date(x0).getUTCFullYear() + 1; y <= new Date(x1).getUTCFullYear(); y++) {
     const p = X(y + '-01-01');
     if (y % step === 0 && p < W - R - 12) g += `<text x="${p}" y="${H - 6}" text-anchor="middle">${y}</text><line x1="${p}" x2="${p}" y1="${H - bottom}" y2="${H - bottom + 4}" stroke="${COLOR.gray}"/>`;
   }
+  (o.marks || []).forEach(d => { if (T(d) > x0 && T(d) < x1) g += `<line x1="${X(d)}" x2="${X(d)}" y1="${top}" y2="${H - bottom}" stroke="${COLOR.gray}"/>`; });
   if (o.line != null) g += `<line x1="${L}" x2="${W - R}" y1="${Y(o.line)}" y2="${Y(o.line)}" stroke="${MUTE}" stroke-width="1.5" stroke-dasharray="6 4"/>`;
   for (let i = series.length; i > 0; i--) {                                          // the price goes on top
     let d = '', pen = false;
@@ -95,7 +96,7 @@ function chart(el, o, range, small) {
   el.onpointermove = el.onpointerdown = move;
   el.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
 }
-const legend = o => '<div class="legend">' + [...o.series.map(s => ['', COLOR[s[1]], s[0]]), ...(o.band_names || []).map(b => ['band', WASH[b[1]], b[0]]), ...(o.dot_names || []).map(b => ['dot', COLOR[b[1]], b[0]])]
+const legend = o => '<div class="legend">' + [...o.series.map(s => ['', COLOR[s[1]], s[0]]), ...(o.mark_name ? [['mark', COLOR.gray, o.mark_name]] : []), ...(o.band_names || []).map(b => ['band', WASH[b[1]], b[0]]), ...(o.dot_names || []).map(b => ['dot', COLOR[b[1]], b[0]])]
   .map(([k, c, n]) => `<span><i class="${k}" style="background:${c}"></i>${esc(n)}</span>`).join('') + '</div>';
 function table(t) {
   if (!t.grid) return `<div class="log"><table><tr>${t.head.map(h => `<th>${h}</th>`).join('')}</tr>${t.rows.map(r => `<tr>${r.map((c, i) => `<td${i ? ` data-l="${t.head[i]}"` : ''}>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>`;
