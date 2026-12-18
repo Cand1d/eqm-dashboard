@@ -14,6 +14,7 @@ Where Bitcoin stands in its cycle, rebuilt every day by GitHub Actions: https://
 | `board/verdict.py` | the answer at the top: Price-to-Volatility gives the zone, the 20-week average the direction |
 | `build.py` | puts the page together; a model that fails keeps its last published version and date |
 | `web/` | page, style and one chart component; a chart loads shortly before it scrolls into view |
+| `narratives.csv`, `narratives.json` | attention for ten story types by month, a maintained file: `python tools/update_narratives.py` (Google Trends and GDELT lock out keyless clients after a few requests, so the daily build does not call them) |
 | `forecasts.json` | dated forecasts, append-only: add entries, never edit them |
 | `archive/` | ideas and assets that are no longer updated, frozen on 2026-12-17 |
 | `seed/` | the models as of 2026-12-17, used if a feed fails before the first version is online |

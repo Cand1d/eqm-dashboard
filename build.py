@@ -18,7 +18,7 @@ import warnings
 import pandas as pd
 import requests
 
-from board import clock, conditions, eqm, path, valuation
+from board import clock, conditions, eqm, narratives, path, valuation
 from board.common import day, iso, month, off, read_json
 from board.sources import COINS, Sources
 from board.verdict import verdict
@@ -29,9 +29,9 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 LIVE = os.environ.get('BOARD_URL', 'https://cand1d.github.io/eqm-dashboard/')
 # the charts on the page, in this order, then the smaller views behind buttons
 CARDS = [('path', 'Power-law wave and line of cycle lows'), ('p2v', 'Volatility-adjusted price'),
-         ('windows', 'Halving clock'), ('conditions', 'Financial conditions')]
+         ('windows', 'Halving clock'), ('conditions', 'Financial conditions'), ('narratives', 'Narratives')]
 MORE = [('floor', 'Realized floor'), ('eqm', 'EQM risk'), ('years', 'Years'), ('rule', 'Holding rule'), ('forecasts', 'Forecast log')]
-LATE = {'conditions': 14, 'floor': 4, 'path': 4}      # days a model may trail the price before the page says so
+LATE = {'conditions': 14, 'floor': 4, 'path': 4, 'narratives': 75}      # days a model may trail the price before the page says so
 
 
 def previous(name):
@@ -87,6 +87,7 @@ def models(src):
     add('years', lambda: clock.years_model(ck()))
     add('rule', lambda: clock.rule_model(ck()))
     add('conditions', lambda: conditions.conditions_model(src, turns))
+    add('narratives', lambda: narratives.narratives_model(c))
     for coin in COINS:
         add(f'eqm-{coin.lower()}', lambda: eqm.build(coin, src))
     return out, kept
@@ -110,6 +111,7 @@ def summary(m, kept):
     status = {'path': f"{near(ps['vs_wave'], 'wave')}, {near(ps['vs_line'], 'low line')}",
               'p2v': f'{cheap}, {r:.1f} of 100',
               'windows': f"{nx.capitalize()} window " + (f"open until {month(w['state'][nx][1])}" if op else f"from {month(w['state'][nx][0])}"),
+              'narratives': f"Strongest now: {m['narratives']['state']['top_name'].lower()}, {m['narratives']['state']['lift']:.1f} times usual",
               'conditions': f"{'Very tight' if x >= 72 else 'Tight' if x >= 50 else 'Loose, a poor time to add'}, {x:.0f} of 100"}
     # time line: from the last cycle high to the end of the next top window
     top = [k for k in m['windows']['chart']['dots'] if k[2] == 'high']

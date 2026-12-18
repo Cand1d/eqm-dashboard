@@ -101,12 +101,37 @@ class Models(unittest.TestCase):
         self.assertFalse(trend(px)['up'])
 
 
+class Narratives(unittest.TestCase):
+    def test_strongest_now_is_read_off_the_file(self):
+        from board import narratives
+        m = narratives.narratives_model()
+        rows = m['heat']['rows']
+        self.assertEqual(len(rows), 10)
+        self.assertTrue(all(len(lift) == len(m['heat']['months']) == len(share) for _, lift, share in rows))
+        last3 = {name: sum(lift[-3:]) / 3 for name, lift, _ in rows}
+        self.assertEqual(max(last3, key=last3.get), m['state']['top_name'])
+        self.assertAlmostEqual(max(last3.values()), m['state']['lift'], places=2)
+
+    def test_lift_uses_only_the_past(self):
+        sys.path.insert(0, os.path.join(ROOT, 'tools'))
+        import update_narratives as u
+        idx = pd.period_range('2015-01', '2020-12', freq='M')
+        flat = pd.DataFrame(100.0, index=idx, columns=u.K)
+        bump = flat.copy()
+        bump.loc['2019-06', 'energy'] = 400
+        u.counts = lambda c: {'trends': (bump, 10)}
+        t = u.measure(None, pd.Period('2020-12', 'M'))
+        self.assertGreater(t.loc['2019-06', 'lift_energy'], 2.5)
+        self.assertAlmostEqual(t.loc['2019-05', 'lift_energy'], 1.0, places=3)
+        self.assertTrue(pd.isna(t.loc['2016-06', 'lift_energy']))
+
+
 class Fallback(unittest.TestCase):
     def test_all_feeds_down_keeps_the_last_version(self):
         build.LIVE = 'http://127.0.0.1:9/'
         m, kept = build.models(Sources(fail='yahoo,coinmetrics,blockchain,fred,fed'))
         s = build.summary(m, kept)
-        self.assertEqual(len(kept), len(m))
+        self.assertEqual(set(m) - set(kept), {'narratives'})           # the one model that needs no feed
         self.assertEqual(s['date'], read_json(f'{ROOT}/seed/trend.json')['asof'])
         self.assertIn('p2v', s['late'])
         self.assertTrue(all(title and status for _, title, status in s['cards']))

@@ -1,0 +1,24 @@
+{
+ "facts": [
+  [
+   "Measure",
+   "Ten story types and their search words were fixed before any data was pulled. A type's share is its hits among all ten. A cell compares that share with its own average over the three years before."
+  ],
+  [
+   "Sources",
+   "Google searches worldwide and English online news (GDELT, from 2017). Before 2013 there is too little to measure, and the comparison needs two years of history, so the rows start in 2015."
+  ],
+  [
+   "Own test",
+   "By the rule set in advance, no story type led the price. Total attention follows it: more searches after three good months, rank correlation 0.47. A fixed pattern per cycle phase cannot be shown with two full cycles (BT0133)."
+  ],
+  [
+   "To watch",
+   "When energy got unusual attention, the next three months were weaker: −0.40 in searches, −0.32 in news, where it could still be chance."
+  ],
+  [
+   "Limits",
+   "The strongest type changes about every month. Searches and news agree only loosely (0.38), and store of value is searched too rarely to measure well. Updated by hand about once a month."
+  ]
+ ]
+}
