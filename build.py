@@ -30,8 +30,8 @@ LIVE = os.environ.get('BOARD_URL', 'https://cand1d.github.io/eqm-dashboard/')
 # the charts on the page, in this order, then the smaller views behind buttons
 CARDS = [('path', 'Power-law wave and line of cycle lows'), ('p2v', 'Volatility-adjusted price'),
          ('windows', 'Halving clock'), ('conditions', 'Financial conditions'), ('belief', 'Four-year cycle: alive or dead?'),
-         ('narratives', 'Narratives')]
-MORE = [('floor', 'Realized floor'), ('band', '100-week band'), ('eqm', 'EQM risk'), ('years', 'Years'), ('rule', 'Holding rule'), ('forecasts', 'Forecast log')]
+         ('band', '100-week band'), ('narratives', 'Narratives')]
+MORE = [('floor', 'Realized floor'), ('eqm', 'EQM risk'), ('years', 'Years'), ('rule', 'Holding rule'), ('forecasts', 'Forecast log')]
 LATE = {'conditions': 14, 'floor': 4, 'path': 4, 'narratives': 75, 'belief': 120}      # days a model may trail the price before the page says so
 
 
