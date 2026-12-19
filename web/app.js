@@ -239,7 +239,7 @@ function show(id, jump) {
     extra.innerHTML = `<div class="mini coinpick">${coins.map(c => `<button data-c="${c}">${c}</button>`).join('')}</div><div class="slot"></div>`;
     const pick = c => { extra.querySelectorAll('.coinpick button').forEach(x => x.setAttribute('aria-pressed', x.dataset.c === c)); $('.slot', extra).innerHTML = ''; card($('.slot', extra), `EQM risk ${c}`, '', `data/eqm-${c.toLowerCase()}.json`, `eqm-${c.toLowerCase()}`); };
     extra.querySelectorAll('.coinpick button').forEach(b => b.onclick = () => pick(b.dataset.c)); pick('BTC');
-  } else card(extra, b.textContent, '', `data/${id}.json`, id);
+  } else card(extra, b.textContent, (SUMMARY.more.find(x => x[0] === id) || [])[2] || '', `data/${id}.json`, id);
   if (jump) more.scrollIntoView();
 }
 more.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.m));
