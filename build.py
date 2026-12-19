@@ -99,6 +99,8 @@ def models(src):
 def band_status(b):
     """How deep and for how long, against the earlier bear markets: the count of days is what this view is for."""
     s = f"{off(b['vs_avg'])} the 100-week average"
+    if b.get('days_above'):
+        s += f", day {b['days_above']} more than 100% above"
     if b['days']:
         s += f", day {b['days']} more than 20% below" + (f"; earlier bear markets {', '.join(str(n) for n in b['past'][:-1])} and {b['past'][-1]} days" if len(b['past']) > 1 else '')
     return s
