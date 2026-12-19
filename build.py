@@ -18,7 +18,7 @@ import warnings
 import pandas as pd
 import requests
 
-from board import belief, clock, conditions, eqm, narratives, path, valuation
+from board import band, belief, clock, conditions, eqm, narratives, path, valuation
 from board.common import day, iso, month, off, read_json
 from board.sources import COINS, Sources
 from board.verdict import verdict
@@ -31,7 +31,7 @@ LIVE = os.environ.get('BOARD_URL', 'https://cand1d.github.io/eqm-dashboard/')
 CARDS = [('path', 'Power-law wave and line of cycle lows'), ('p2v', 'Volatility-adjusted price'),
          ('windows', 'Halving clock'), ('conditions', 'Financial conditions'), ('belief', 'Four-year cycle: alive or dead?'),
          ('narratives', 'Narratives')]
-MORE = [('floor', 'Realized floor'), ('eqm', 'EQM risk'), ('years', 'Years'), ('rule', 'Holding rule'), ('forecasts', 'Forecast log')]
+MORE = [('floor', 'Realized floor'), ('band', '100-week band'), ('eqm', 'EQM risk'), ('years', 'Years'), ('rule', 'Holding rule'), ('forecasts', 'Forecast log')]
 LATE = {'conditions': 14, 'floor': 4, 'path': 4, 'narratives': 75, 'belief': 120}      # days a model may trail the price before the page says so
 
 
@@ -82,6 +82,7 @@ def models(src):
     add('trend', lambda: {'asof': iso(src.price('BTC').index[-1]), **conditions.trend(src.price('BTC')), **since_high(src.price('BTC'))})
     add('p2v', lambda: valuation.p2v(src, turns))
     add('floor', lambda: valuation.floor(src, lows))
+    add('band', lambda: band.band(src, lows))
     add('path', lambda: path.path_model(src, ck()))
     add('forecasts', lambda: path.forecast_log(ck()))
     add('windows', lambda: clock.windows_model(ck()))
@@ -93,6 +94,14 @@ def models(src):
     for coin in COINS:
         add(f'eqm-{coin.lower()}', lambda: eqm.build(coin, src))
     return out, kept
+
+
+def band_status(b):
+    """How deep and for how long, against the earlier bear markets: the count of days is what this view is for."""
+    s = f"{off(b['vs_avg'])} the 100-week average"
+    if b['days']:
+        s += f", day {b['days']} more than 20% below" + (f"; earlier bear markets {', '.join(str(n) for n in b['past'][:-1])} and {b['past'][-1]} days" if len(b['past']) > 1 else '')
+    return s
 
 
 def since_high(px):
@@ -115,6 +124,7 @@ def summary(m, kept):
               'windows': f"{nx.capitalize()} window " + (f"open until {month(w['state'][nx][1])}" if op else f"from {month(w['state'][nx][0])}"),
               'belief': '{alive} say alive, {dead} say dead, {silent} of {people} say nothing'.format(**m['belief']['state']),
               'narratives': f"Strongest now: {m['narratives']['state']['top_name'].lower()}, {m['narratives']['state']['lift']:.1f} times usual",
+              'band': band_status(m['band']['state']),
               'conditions': f"{'Very tight' if x >= 72 else 'Tight' if x >= 50 else 'Loose, a poor time to add'}, {x:.0f} of 100"}
     # time line: from the last cycle high to the end of the next top window
     top = [k for k in m['windows']['chart']['dots'] if k[2] == 'high']
@@ -126,7 +136,7 @@ def summary(m, kept):
     late.pop('trend', None)
     coins = [{'name': c, 'model': f'eqm-{c.lower()}', **{k: m[f'eqm-{c.lower()}']['state'][k] for k in ('price', 'from_high', 'high_date', 'risk', 'calibrated')}} for c in COINS if c != 'BTC']
     return {'date': now, 'verdict': ver, 'strip': strip, 'coins': coins, 'late': late,
-            'cards': [[k, n, status[k]] for k, n in CARDS], 'more': MORE,
+            'cards': [[k, n, status[k]] for k, n in CARDS], 'more': [[k, n, status.get(k, '')] for k, n in MORE],
             'built': pd.Timestamp.now(tz='UTC').strftime('%Y-%m-%d %H:%M UTC')}
 
 

@@ -126,6 +126,23 @@ class Narratives(unittest.TestCase):
         self.assertTrue(pd.isna(t.loc['2016-06', 'lift_energy']))
 
 
+class Band(unittest.TestCase):
+    def test_average_and_days_follow_the_price(self):
+        from board import band
+        px, _ = synthetic('2026-12-17')
+        e = band.ema100(px)
+        w = px.resample('W-SUN').last()
+        self.assertAlmostEqual(float(e.loc['2026-12-13']), float(w.ewm(span=100, adjust=False).mean().loc['2026-12-13']), places=6)   # a Sunday: the weekly EMA itself
+        m = band.band(Sources({'BTC': px}))
+        r = (px / e - 1).loc[band.START:]
+        self.assertAlmostEqual(m['state']['vs_avg'], float(r.iloc[-1]), places=9)
+        self.assertLessEqual(sum(b['days'][0] for b in m['state']['bears']), int((r < -.2).sum()))
+        self.assertTrue(all(b['days'][0] >= b['days'][1] >= b['days'][2] for b in m['state']['bears']))
+        self.assertEqual(m['state']['days'], m['state']['bears'][-1]['days'][0] if r.iloc[-1] < -.2 else 0)
+        self.assertIn('100-week average', build.band_status(m['state']))
+        self.assertTrue(all(a <= b for a, b, _ in m['chart']['bands']))
+
+
 class Belief(unittest.TestCase):
     def test_counts_and_verdict_are_read_off_the_file(self):
         from board import belief
