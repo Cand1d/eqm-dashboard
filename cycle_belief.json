@@ -20,7 +20,7 @@
   ],
   [
    "2024-04",
-   4,
+   3,
    1
   ],
   [
@@ -35,7 +35,7 @@
   ],
   [
    "2024-07",
-   1,
+   2,
    3
   ],
   [
@@ -65,37 +65,37 @@
   ],
   [
    "2025-01",
-   4,
+   3,
    3
   ],
   [
    "2025-02",
-   2,
+   1,
    3
   ],
   [
    "2025-03",
-   2,
+   1,
    4
   ],
   [
    "2025-04",
-   1,
+   2,
    3
   ],
   [
    "2025-05",
-   1,
-   5
-  ],
-  [
-   "2025-06",
    2,
    5
   ],
   [
-   "2025-07",
+   "2025-06",
    3,
+   5
+  ],
+  [
+   "2025-07",
+   4,
    3
   ],
   [
@@ -121,17 +121,17 @@
   [
    "2025-12",
    3,
-   7
+   8
   ],
   [
    "2026-01",
-   2,
-   6
+   3,
+   7
   ],
   [
    "2026-02",
    3,
-   5
+   6
   ],
   [
    "2026-03",
@@ -141,12 +141,12 @@
   [
    "2026-04",
    3,
-   5
+   6
   ],
   [
    "2026-05",
    2,
-   5
+   6
   ],
   [
    "2026-06",
@@ -156,46 +156,46 @@
   [
    "2026-07",
    2,
-   4
+   3
   ],
   [
    "2026-08",
    3,
-   2
+   3
   ],
   [
    "2026-09",
    3,
-   1
+   3
   ],
   [
    "2026-10",
    3,
-   2
+   3
   ],
   [
    "2026-11",
    4,
-   2
+   4
   ],
   [
    "2026-12",
    5,
-   2
+   4
   ]
  ],
  "facts": [
   [
    "Measured",
-   "29 well-known people who post about Bitcoin on X: analysts, fund managers, company heads and sceptics. Every post of theirs that names the four-year or halving cycle or a supercycle was read and sorted: alive, dead, or no view. One vote per person per three months. Windows with fewer than five people with a view have no value of their own; the line runs straight across them."
+   "29 well-known people who post about Bitcoin on X: analysts, fund managers, company heads and sceptics. Every post of theirs that names the four-year or halving cycle or a supercycle was read in full and sorted: alive, dead, or no view. One vote per person per three months. Windows with fewer than five people with a view have no value of their own; the line runs straight across them."
   ],
   [
    "2024 and 2025",
-   "Until January 2025 alive led. From February 2025 dead led in every three-month window, and it stayed ahead for ten months after the October 2025 top, while the price fell by half. Alive leads again since August 2026."
+   "Through 2024 alive led. From February 2025 dead led in almost every three-month window, most clearly in December 2025 with 8 against 3, two months after the top. It stayed ahead into July 2026, while the price fell by half. Since August 2026 the two camps are level; in December alive is ahead by one voice."
   ],
   [
    "Who changed",
-   "Few. One person said he had been wrong about the cycle, three moved the other way. Most of those who called it dead simply stopped posting about it."
+   "Few. One person said he had been wrong about the cycle, three moved the other way. Most of those who called it dead in 2025 no longer post about it."
   ],
   [
    "Limits",
@@ -203,7 +203,7 @@
   ],
   [
    "Updates",
-   "By hand, not daily. The file is cycle_belief.json."
+   "Every quarter. The file is cycle_belief.json."
   ]
  ]
 }
