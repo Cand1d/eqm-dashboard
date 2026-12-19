@@ -126,6 +126,39 @@ function heat(el, o) {
   el.onpointermove = el.onpointerdown = move;
   el.onpointerleave = () => { tip.style.display = 'none'; pick.setAttribute('visibility', 'hidden'); };
 }
+/* ---------- alive or dead: the price on top, below one line between "all alive" and "all dead" ---------- */
+function split(el, o) {
+  const W = el.clientWidth, L = 68, R = 10, top = 10, ph = W < 440 ? 120 : 150, gap = 18, mh = W < 440 ? 130 : 150, y2 = top + ph + gap, H = y2 + mh + 26;
+  const x0 = T(o.price[0][0]), x1 = T(o.price[o.price.length - 1][0]), X = d => L + (T(d) - x0) / (x1 - x0) * (W - L - R);
+  const vals = o.price.map(p => p[1]), lo = Math.log10(Math.min(...vals) * .9), hi = Math.log10(Math.max(...vals) * 1.1);
+  const Y = v => top + (1 - (Math.log10(v) - lo) / (hi - lo)) * ph, S = v => y2 + (1 - v) * mh;
+  let g = '';
+  [20000, 50000, 80000, 120000, 200000].filter(v => Math.log10(v) > lo && Math.log10(v) < hi).forEach(v => { g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">$${num(v)}</text>`; });
+  g += `<path d="${o.price.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('')}" fill="none" stroke="${COLOR.ink}" stroke-width="2" stroke-linejoin="round"/>`;
+  const pts = o.rows.filter(r => r[3] != null).map(r => [X(r[0]), S(r[3])]);                      // months without a share are bridged
+  const area = `M${pts[0][0].toFixed(1)} ${S(.5)}` + pts.map(p => 'L' + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('') + `L${pts[pts.length - 1][0].toFixed(1)} ${S(.5)}Z`, id = 'c' + Math.round(W);
+  g += `<clipPath id="${id}u"><rect x="${L}" y="${y2}" width="${W - L - R}" height="${S(.5) - y2}"/></clipPath><clipPath id="${id}d"><rect x="${L}" y="${S(.5)}" width="${W - L - R}" height="${y2 + mh - S(.5)}"/></clipPath>`;
+  g += `<path d="${area}" fill="${WASH.low}" clip-path="url(#${id}u)"/><path d="${area}" fill="${WASH.high}" clip-path="url(#${id}d)"/>`;
+  [[1, 'All alive'], [.5, 'Split'], [0, 'All dead']].forEach(([v, n]) => { g += `<line x1="${L}" x2="${W - R}" y1="${S(v)}" y2="${S(v)}" stroke="${v === .5 ? MUTE : GRID}"/><text x="${L - 8}" y="${S(v) + 4}" text-anchor="end">${n}</text>`; });
+  if (o.top && T(o.top) > x0) g += `<line x1="${X(o.top)}" x2="${X(o.top)}" y1="${top}" y2="${y2 + mh}" stroke="${COLOR.gray}"/>`;
+  g += `<path d="${pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('')}" fill="none" stroke="${COLOR.ink}" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round"/>`;
+  g += `<circle cx="${pts[pts.length - 1][0]}" cy="${pts[pts.length - 1][1]}" r="5" fill="${COLOR.ink}" stroke="#fff" stroke-width="2"/>`;
+  for (let y = new Date(x0).getUTCFullYear(); y <= new Date(x1).getUTCFullYear(); y++) { const p = X(y + '-07-01'); if (p > L + 14 && p < W - R - 14) g += `<text x="${p}" y="${H - 6}" text-anchor="middle">${y}</text>`; }
+  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="BTC price above; below, whether well-known people say the four-year cycle is alive or dead">${g}<line class="cross" y1="${top}" y2="${y2 + mh}" stroke="${COLOR.gray}" visibility="hidden"/></svg><div class="tip"></div>`;
+  const tip = $('.tip', el), cross = $('.cross', el);
+  const move = e => {
+    const t = x0 + (e.clientX - el.getBoundingClientRect().left - L) / (W - L - R) * (x1 - x0);
+    if (t < x0 || t > x1) return;
+    const near = (list, at) => list.reduce((b, r) => Math.abs(T(r[0]) - at) < Math.abs(T(b[0]) - at) ? r : b), r = near(o.rows, t), p = X(r[0]);
+    cross.setAttribute('x1', p); cross.setAttribute('x2', p); cross.setAttribute('visibility', 'visible');
+    tip.innerHTML = `<b>Three months to ${month(r[0])}</b>BTC: ${usd(near(o.price, T(r[0]))[1])}<br>Alive: ${r[1]} people<br>Dead: ${r[2]} people` + (r[3] == null ? '<br>Too few for a verdict' : '');
+    tip.style.display = 'block';
+    const w = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(p + 12 + w > W ? p - w - 12 : p + 12, W - w)) + 'px';
+  };
+  el.onpointermove = el.onpointerdown = move;
+  el.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
+}
+const splitLegend = () => `<div class="legend"><span><i style="background:${COLOR.ink}"></i>BTC</span><span><i class="band" style="background:${WASH.low}"></i>Majority says alive</span><span><i class="band" style="background:${WASH.high}"></i>Majority says dead</span><span><i class="mark" style="background:${COLOR.gray}"></i>Cycle top</span></div>`;
 const heatLegend = () => `<div class="legend"><span><i class="band" style="background:#fff;border:1px solid ${GRID}"></i>Usual or less</span><span><i class="band" style="background:#eceff2"></i>Too little data</span><span><i class="band" style="background:rgba(23,33,43,.5)"></i>Twice</span><span><i class="band" style="background:${COLOR.ink}"></i>Three times or more</span><span><i class="mark" style="background:${COLOR.low}"></i>Low</span><span><i class="mark" style="background:${COLOR.high}"></i>Top</span></div>`;
 const legend = o => '<div class="legend">' + [...o.series.map(s => ['', COLOR[s[1]], s[0]]), ...(o.mark_name ? [['mark', COLOR.gray, o.mark_name]] : []), ...(o.band_names || []).map(b => ['band', WASH[b[1]], b[0]]), ...(o.dot_names || []).map(b => ['dot', COLOR[b[1]], b[0]])]
   .map(([k, c, n]) => `<span><i class="${k}" style="background:${c}"></i>${esc(n)}</span>`).join('') + '</div>';
@@ -145,9 +178,9 @@ async function fill(el, path, id) {
   let m;
   try { m = await load(path); } catch (e) { $('.body', el).innerHTML = '<p class="status">The chart did not load. Please reload the page.</p>'; return; }
   const c = m.chart, late = SUMMARY.late[id], b = $('.body', el), info = $('.info', el);
-  b.innerHTML = (c && c.ranges ? `<div class="mini">${[['2 years', 2], ['5 years', 5], ['All', 0]].map(([t, v]) => `<button data-r="${v}" aria-pressed="${!v}">${t}</button>`).join('')}</div>` : '') + (c ? '<div class="plot"></div>' + legend(c) : m.heat ? '<div class="plot"></div>' + heatLegend() : table(m.table));
+  b.innerHTML = (c && c.ranges ? `<div class="mini">${[['2 years', 2], ['5 years', 5], ['All', 0]].map(([t, v]) => `<button data-r="${v}" aria-pressed="${!v}">${t}</button>`).join('')}</div>` : '') + (c ? '<div class="plot"></div>' + legend(c) : m.heat ? '<div class="plot"></div>' + heatLegend() : m.split ? '<div class="plot"></div>' + splitLegend() : table(m.table));
   info.innerHTML = `<p>${esc(m.question)}</p><dl>${m.facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="asof">Data to ${date(m.asof)}${late ? '. A source did not answer, this is the last good version' : ''}.</p>`;
-  if (m.heat) { const plot = $('.plot', b), fn = () => { if (plot.isConnected && plot.clientWidth) heat(plot, m.heat); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); return; }
+  if (m.heat || m.split) { const plot = $('.plot', b), fn = () => { if (plot.isConnected && plot.clientWidth) (m.heat ? heat(plot, m.heat) : split(plot, m.split)); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); return; }
   if (!c) return;
   const redraw = draw($('.plot', b), c, 0);
   b.querySelectorAll('.mini button').forEach(q => q.onclick = () => { b.querySelectorAll('.mini button').forEach(x => x.setAttribute('aria-pressed', x === q)); redraw(+q.dataset.r); });
