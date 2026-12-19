@@ -126,6 +126,29 @@ class Narratives(unittest.TestCase):
         self.assertTrue(pd.isna(t.loc['2016-06', 'lift_energy']))
 
 
+class Belief(unittest.TestCase):
+    def test_counts_and_verdict_are_read_off_the_file(self):
+        from board import belief
+        px, _ = synthetic('2026-12-17')
+        m = belief.belief_model(Sources({'BTC': px}))
+        meta = read_json(f'{ROOT}/cycle_belief.json')
+        last = meta['months'][-1]
+        self.assertEqual((m['state']['alive'], m['state']['dead']), (last[1], last[2]))
+        self.assertEqual(m['state']['alive'] + m['state']['dead'] + m['state']['silent'], meta['people'])
+        self.assertEqual(m['state']['verdict'], 'alive' if last[1] > last[2] else 'dead' if last[2] > last[1] else 'split')
+        rows = m['split']['rows']
+        self.assertEqual(len(rows), len(meta['months']))
+        self.assertTrue(all((share is None) == (a + d < belief.MIN) for _, a, d, share in rows))
+        self.assertTrue(all(share is None or abs(share - a / (a + d)) < 1e-3 for _, a, d, share in rows))
+        self.assertLessEqual(m['split']['price'][0][0], rows[0][0])
+        self.assertGreaterEqual(m['split']['price'][-1][0], rows[-1][0][:8] + '01')
+
+    def test_the_file_holds_counts_only(self):
+        meta = read_json(f'{ROOT}/cycle_belief.json')
+        self.assertEqual(set(meta), {'asof', 'people', 'top', 'months', 'facts'})
+        self.assertTrue(all(len(r) == 3 and isinstance(r[1], int) and isinstance(r[2], int) and r[1] + r[2] <= meta['people'] for r in meta['months']))
+
+
 class Fallback(unittest.TestCase):
     def test_all_feeds_down_keeps_the_last_version(self):
         build.LIVE = 'http://127.0.0.1:9/'
