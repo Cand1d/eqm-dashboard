@@ -30,8 +30,8 @@ LIVE = os.environ.get('BOARD_URL', 'https://cand1d.github.io/eqm-dashboard/')
 # the charts on the page, in this order, then the smaller views behind buttons
 CARDS = [('path', 'Power-law wave and line of cycle lows'), ('p2v', 'Volatility-adjusted price'),
          ('windows', 'Halving clock'), ('conditions', 'Financial conditions'), ('belief', 'Four-year cycle: alive or dead?'),
-         ('narratives', 'Narratives')]
-MORE = [('floor', 'Realized floor'), ('band', '100-week band'), ('eqm', 'EQM risk'), ('years', 'Years'), ('rule', 'Holding rule'), ('forecasts', 'Forecast log')]
+         ('band', '100-week band'), ('narratives', 'Narratives')]
+MORE = [('floor', 'Realized floor'), ('eqm', 'EQM risk'), ('years', 'Years'), ('rule', 'Holding rule'), ('forecasts', 'Forecast log')]
 LATE = {'conditions': 14, 'floor': 4, 'path': 4, 'narratives': 75, 'belief': 120}      # days a model may trail the price before the page says so
 
 
@@ -99,6 +99,8 @@ def models(src):
 def band_status(b):
     """How deep and for how long, against the earlier bear markets: the count of days is what this view is for."""
     s = f"{off(b['vs_avg'])} the 100-week average"
+    if b.get('days_above'):
+        s += f", day {b['days_above']} more than 100% above"
     if b['days']:
         s += f", day {b['days']} more than 20% below" + (f"; earlier bear markets {', '.join(str(n) for n in b['past'][:-1])} and {b['past'][-1]} days" if len(b['past']) > 1 else '')
     return s

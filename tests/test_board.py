@@ -141,6 +141,9 @@ class Band(unittest.TestCase):
         self.assertEqual(m['state']['days'], m['state']['bears'][-1]['days'][0] if r.iloc[-1] < -.2 else 0)
         self.assertIn('100-week average', build.band_status(m['state']))
         self.assertTrue(all(a <= b for a, b, _ in m['chart']['bands']))
+        self.assertEqual(sum(u['days'] for u in m['state']['bulls']), int((r > 1).sum()))
+        self.assertTrue(all(u['highest'] > 1 for u in m['state']['bulls']))
+        self.assertEqual({c for _, _, c in m['chart']['bands']} <= {'low', 'high'}, True)
 
 
 class Belief(unittest.TestCase):
