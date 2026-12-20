@@ -126,6 +126,23 @@ class Narratives(unittest.TestCase):
         self.assertTrue(pd.isna(t.loc['2016-06', 'lift_energy']))
 
 
+class Dial(unittest.TestCase):
+    def test_tops_and_lows_sit_by_days(self):
+        px, h = synthetic('2026-12-17')
+        c = clock.Clock(px, h)
+        d = clock.dial(c)
+        self.assertEqual([t['after'] for t in d['tops']], [371, 525, 546, 534])
+        (_, a, b), (_, la, lb) = d['windows']
+        inside = [a <= t['pos'] % 1 <= b for t in d['tops']]
+        self.assertEqual(inside, [False, True, True, True])                # the 2013 top came before the window
+        self.assertTrue(all(la <= l['pos'] % 1 <= lb for l in d['lows']))  # every low 450 to 550 days before the next halving
+        self.assertTrue(all(450 <= l['before'] <= 550 for l in d['lows']))
+        pos = [p[1] for p in d['path']]
+        self.assertTrue(all(y >= x for x, y in zip(pos, pos[1:])))         # the line never runs backwards
+        self.assertEqual(d['path'][-1][0], '2026-12-17')
+        self.assertAlmostEqual(d['path'][0][1], 1.0, places=3)
+
+
 class Band(unittest.TestCase):
     def test_average_and_days_follow_the_price(self):
         from board import band

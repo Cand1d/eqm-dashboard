@@ -81,6 +81,33 @@ class Clock:
         return [('low', l['date']) for l in self.lows] + [('top', t['date']) for t in self.tops]
 
 
+YEARS4 = 1461.0      # days in one turn of the dial
+
+
+def dial_position(c, d):
+    """Where a day sits on the dial: (cycle number + share of the turn, days after its halving, days before the next).
+    The dial counts in days, as the rule does. Up to the end of the top window a day after the halving is 1/1461 of a
+    turn, and so is a day before the next halving from the start of the low window on. The stretch in between is drawn
+    longer or shorter for each cycle, because the cycles ran 1,319 to about 1,450 days."""
+    edge = DAYS * (1 + SLACK)
+    k = max(i for i, h in enumerate(c.halvings) if h <= d)
+    after, length = (d - c.halvings[k]).days, (c.halvings[k + 1] - c.halvings[k]).days
+    a, b = edge / YEARS4, 1 - edge / YEARS4
+    f = after / YEARS4 if after <= edge else 1 - (length - after) / YEARS4 if after >= length - edge else a + (after - edge) / (length - 2 * edge) * (b - a)
+    return k + 1 + f, after, length - after
+
+
+def dial(c):
+    """The price wound around the halving cycle: angle from dial_position, distance from the centre the price."""
+    days = [d for d in pd.date_range(c.halvings[0], c.now, freq='7D')] + [c.now]
+    spot = lambda d: [round(dial_position(c, d)[0], 5), *dial_position(c, d)[1:]]
+    turn = lambda t: {'date': iso(t['date']), 'price': sig(t['price']), 'pos': spot(t['date'])[0], 'after': spot(t['date'])[1], 'before': spot(t['date'])[2]}
+    near, far = DAYS * (1 - SLACK) / YEARS4, DAYS * (1 + SLACK) / YEARS4
+    return {'path': [[iso(d), *spot(d)[:1], sig(c.px.asof(d)), *spot(d)[1:]] for d in days],
+            'tops': [turn(t) for t in c.tops if t['date'] >= c.halvings[0]], 'lows': [turn(l) for l in c.lows if l['date'] >= c.halvings[0]],
+            'windows': [['top', round(near, 4), round(far, 4)], ['low', round(1 - far, 4), round(1 - near, 4)]]}
+
+
 def windows_model(c):
     lo, hi, now = c.next('low'), c.next('top'), c.now
     is_open = [w for w in (lo, hi) if w['from'] <= now]
@@ -104,7 +131,9 @@ def windows_model(c):
             'question': 'Do lows come about 500 days before a halving and tops about 500 days after it?',
             'facts': [['Today', today],
                       ['Windows', '500 days before and after each halving, plus and minus 10%.'],
+                      ['Dial', 'One turn is one halving cycle, with the halving at twelve o\'clock. The right half counts days after the halving, the left half days before the next one; the further out, the higher the price, each ring ten times the one inside it. Tops and lows of every cycle fall into the same sectors.'],
                       ['Own test', f"Days from low to halving: {dist('low', c.lows)}. Days from halving to top: {dist('top', c.tops)}. Only the first cycle was faster. The 500 days were set knowing these cycles (BT0132)."]],
+            'dial': dial(c),
             'chart': {'log': True, 'unit': 'usd', 'min': 3, 'from': '2012-01-01', 'to': iso(end), 'series': [['BTC', INK]],
                       'rows': rows(wk.index, wk),
                       'bands': [[iso(w['from']), iso(w['to']), LOW if w['kind'] == 'low' else HIGH] for w in c.windows if w['from'] < end and w['to'] > pd.Timestamp('2012-01-01')],

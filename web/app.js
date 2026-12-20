@@ -158,6 +158,47 @@ function split(el, o) {
   el.onpointermove = el.onpointerdown = move;
   el.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
 }
+/* ---------- the halving clock as a dial: one turn per cycle, the price winding outward ---------- */
+function dial(el, o) {
+  const W = Math.min(el.clientWidth, 480), cx = W / 2, cy = W / 2, Rm = W / 2 - 46, r0 = Rm * .1;
+  const lo = Math.log10(8), hi = Math.log10(Math.max(...o.path.map(p => p[2])) * 1.25), cur = Math.floor(o.path[o.path.length - 1][1]);
+  const rad = v => r0 + (Math.log10(v) - lo) / (hi - lo) * (Rm - r0), P = (f, r) => [cx + r * Math.sin(2 * Math.PI * f), cy - r * Math.cos(2 * Math.PI * f)];
+  const wedge = (a, b) => { const [x0, y0] = P(a, Rm), [x1, y1] = P(b, Rm), [x2, y2] = P(b, r0), [x3, y3] = P(a, r0); return `M${x0} ${y0}A${Rm} ${Rm} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${r0} ${r0} 0 0 0 ${x3} ${y3}Z`; };
+  const side = { top: 'high', low: 'low' };
+  let g = '';
+  o.windows.forEach(([k, a, b]) => { g += `<path d="${wedge(a, b)}" fill="${WASH[side[k]]}"/>`; });
+  [100, 1000, 10000, 100000].forEach(v => { g += `<circle cx="${cx}" cy="${cy}" r="${rad(v)}" fill="none" stroke="${GRID}"/><text x="${cx + 4}" y="${cy - rad(v) - 3}" style="font-size:11px">$${v >= 1000 ? v / 1000 + 'K' : v}</text>`; });
+  g += `<circle cx="${cx}" cy="${cy}" r="${Rm}" fill="none" stroke="${COLOR.gray}"/><line x1="${cx}" y1="${cy - r0}" x2="${cx}" y2="${cy - Rm - 6}" stroke="${COLOR.gray}"/>`;
+  [[0, 'Halving'], [.25, '+1 year'], [.5, 'Mid-cycle'], [.75, '\u22121 year']].forEach(([f, t]) => {
+    const [x0, y0] = P(f, Rm), [x1, y1] = P(f, Rm + 6), [tx, ty] = P(f, Rm + 18);
+    g += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${COLOR.gray}"/><text x="${tx}" y="${ty + 4}" text-anchor="${f === .25 ? 'start' : f === .75 ? 'end' : 'middle'}" dx="${f === .25 ? -8 : f === .75 ? 8 : 0}">${t}</text>`;
+  });
+  o.windows.forEach(([k, a, b]) => [a, b].forEach(f => { const [x0, y0] = P(f, r0), [x1, y1] = P(f, Rm); g += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${COLOR[side[k]]}" stroke-opacity=".55"/>`; }));
+  const pts = o.path.map(p => P(p[1], rad(p[2]))), seg = (a, b) => pts.slice(a, b).map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
+  const k = o.path.findIndex(p => p[1] >= cur), n = pts.length - 1;
+  o.path.filter((p, i) => i === 0 || Math.floor(p[1]) > Math.floor(o.path[i - 1][1])).forEach(p => { g += `<text x="${cx - 5}" y="${cy - rad(p[2]) + 4}" text-anchor="end" style="font-size:11px;fill:${COLOR.ink}">${p[0].slice(0, 4)}</text>`; });
+  g += `<path d="${seg(0, k + 1)}" fill="none" stroke="${COLOR.gray}" stroke-width="1.5" stroke-linejoin="round"/><path d="${seg(k, pts.length)}" fill="none" stroke="${COLOR.ink}" stroke-width="2.25" stroke-linejoin="round"/>`;
+  [[o.tops, 'high'], [o.lows, 'low']].forEach(([list, c]) => list.forEach(m => { const [x, y] = P(m.pos, rad(m.price)); g += `<circle cx="${x}" cy="${y}" r="5" fill="${COLOR[c]}" stroke="#fff" stroke-width="2"/>`; }));
+  const [ex, ey] = P(o.path[n][1], Rm), [lx, ly] = P(o.path[n][1], Rm + 18);
+  g += `<line x1="${pts[n][0]}" y1="${pts[n][1]}" x2="${ex}" y2="${ey}" stroke="${COLOR.ink}" stroke-dasharray="3 3"/><circle cx="${pts[n][0]}" cy="${pts[n][1]}" r="6" fill="${COLOR.ink}" stroke="#fff" stroke-width="2"/><text class="now" x="${lx}" y="${ly + 4}" text-anchor="${o.path[n][1] % 1 > .5 ? 'end' : 'start'}">Today</text>`;
+  el.innerHTML = `<svg height="${W}" viewBox="0 0 ${W} ${W}" style="max-width:${W}px;margin:0 auto" role="img" aria-label="BTC price wound around the halving cycle: the angle is the day in the cycle, the distance from the centre the price">${g}<circle class="pick" r="5" fill="none" stroke="${COLOR.ink}" stroke-width="1.5" visibility="hidden"/></svg><div class="tip"></div>`;
+  const tip = $('.tip', el), pick = $('.pick', el), svg = $('svg', el);
+  const move = e => {
+    const b = svg.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+    let j = 0, best = 1e9;
+    pts.forEach((p, i) => { const d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < best) { best = d; j = i; } });
+    if (best > 900) { tip.style.display = 'none'; pick.setAttribute('visibility', 'hidden'); return; }
+    const p = o.path[j];
+    pick.setAttribute('cx', pts[j][0]); pick.setAttribute('cy', pts[j][1]); pick.setAttribute('visibility', 'visible');
+    tip.innerHTML = `<b>${date(p[0])}</b>BTC: ${usd(p[2])}<br>${p[3] <= p[4] ? `Day ${p[3]} after the halving` : `${p[4]} days before the next halving`}`;
+    tip.style.display = 'block';
+    const pb = el.getBoundingClientRect();
+    tip.style.left = Math.max(0, Math.min(e.clientX - pb.left + 12, el.clientWidth - tip.offsetWidth)) + 'px'; tip.style.top = Math.max(0, e.clientY - pb.top - 58) + 'px';
+  };
+  el.onpointermove = el.onpointerdown = move;
+  el.onpointerleave = () => { tip.style.display = 'none'; pick.setAttribute('visibility', 'hidden'); };
+}
+const dialLegend = () => `<div class="legend"><span><i style="background:${COLOR.ink}"></i>BTC, this cycle</span><span><i style="background:${COLOR.gray}"></i>Earlier cycles</span><span><i class="dot" style="background:${COLOR.high}"></i>Top</span><span><i class="dot" style="background:${COLOR.low}"></i>Low</span><span><i class="band" style="background:${WASH.high}"></i>Top window</span><span><i class="band" style="background:${WASH.low}"></i>Low window</span></div>`;
 const splitLegend = () => `<div class="legend"><span><i style="background:${COLOR.ink}"></i>BTC</span><span><i class="band" style="background:${WASH.low}"></i>Majority says alive</span><span><i class="band" style="background:${WASH.high}"></i>Majority says dead</span><span><i class="mark" style="background:${COLOR.gray}"></i>Cycle top</span></div>`;
 const heatLegend = () => `<div class="legend"><span><i class="band" style="background:#fff;border:1px solid ${GRID}"></i>Usual or less</span><span><i class="band" style="background:#eceff2"></i>Too little data</span><span><i class="band" style="background:rgba(23,33,43,.5)"></i>Twice</span><span><i class="band" style="background:${COLOR.ink}"></i>Three times or more</span><span><i class="mark" style="background:${COLOR.low}"></i>Low</span><span><i class="mark" style="background:${COLOR.high}"></i>Top</span></div>`;
 const legend = o => '<div class="legend">' + [...o.series.map(s => ['', COLOR[s[1]], s[0]]), ...(o.mark_name ? [['mark', COLOR.gray, o.mark_name]] : []), ...(o.band_names || []).map(b => ['band', WASH[b[1]], b[0]]), ...(o.dot_names || []).map(b => ['dot', COLOR[b[1]], b[0]])]
@@ -180,6 +221,15 @@ async function fill(el, path, id) {
   const c = m.chart, late = SUMMARY.late[id], b = $('.body', el), info = $('.info', el);
   b.innerHTML = (c && c.ranges ? `<div class="mini">${[['2 years', 2], ['5 years', 5], ['All', 0]].map(([t, v]) => `<button data-r="${v}" aria-pressed="${!v}">${t}</button>`).join('')}</div>` : '') + (c ? '<div class="plot"></div>' + legend(c) : m.heat ? '<div class="plot"></div>' + heatLegend() : m.split ? '<div class="plot"></div>' + splitLegend() : table(m.table));
   info.innerHTML = `<p>${esc(m.question)}</p><dl>${m.facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="asof">Data to ${date(m.asof)}${late ? '. A source did not answer, this is the last good version' : ''}.</p>`;
+  if (m.dial) {                                                           // two views of the same clock: the dial first, the time line behind a button
+    const view = v => {
+      b.innerHTML = `<div class="mini">${[['Dial', 'dial'], ['Time line', 'line']].map(([t, k]) => `<button data-v="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div><div class="plot"></div>` + (v === 'dial' ? dialLegend() : legend(c));
+      const plot = $('.plot', b);
+      if (v === 'dial') { const fn = () => { if (plot.isConnected && plot.clientWidth) dial(plot, m.dial); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); } else draw(plot, c, 0);
+      b.querySelectorAll('.mini button').forEach(q => q.onclick = () => view(q.dataset.v));
+    };
+    view('dial'); return;
+  }
   if (m.heat || m.split) { const plot = $('.plot', b), fn = () => { if (plot.isConnected && plot.clientWidth) (m.heat ? heat(plot, m.heat) : split(plot, m.split)); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); return; }
   if (!c) return;
   const redraw = draw($('.plot', b), c, 0);
