@@ -29,17 +29,21 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 LIVE = os.environ.get('BOARD_URL', 'https://cand1d.github.io/eqm-dashboard/')
 # the charts on the page, in this order, then the smaller views behind buttons
 CARDS = [('path', 'Power-law wave and line of cycle lows'), ('p2v', 'Volatility-adjusted price'),
-         ('windows', 'Halving clock'), ('conditions', 'Financial conditions'), ('belief', 'Four-year cycle: alive or dead?'),
+         ('windows', 'Halving clock'), ('conditions', 'Financial conditions'), ('belief', 'Is this time different?'),
          ('band', '100-week band'), ('narratives', 'Narratives')]
 MORE = [('floor', 'Realized floor'), ('eqm', 'EQM risk'), ('years', 'Years'), ('rule', 'Holding rule'), ('forecasts', 'Forecast log')]
 LATE = {'conditions': 14, 'floor': 4, 'path': 4, 'narratives': 75, 'belief': 120}      # days a model may trail the price before the page says so
 
 
+SHAPE = {'belief': 'stack'}                                           # a kept version must have this part, or the page could not draw it
+
+
 def previous(name):
-    """Last published version of a model, or the copy committed with the code."""
+    """Last published version of a model, or the copy committed with the code. A published version in an older
+    layout (from before a card was rebuilt) is passed over for the committed copy."""
     try:
         r = requests.get(f'{LIVE}data/{name}.json', timeout=30)
-        if r.ok:
+        if r.ok and SHAPE.get(name, 'asof') in r.json():
             return r.json(), 'live page'
     except Exception:
         pass
@@ -124,7 +128,7 @@ def summary(m, kept):
     status = {'path': f"{near(ps['vs_wave'], 'wave')}, {near(ps['vs_line'], 'low line')}",
               'p2v': f'{cheap}, {r:.1f} of 100',
               'windows': f"{nx.capitalize()} window " + (f"open until {month(w['state'][nx][1])}" if op else f"from {month(w['state'][nx][0])}"),
-              'belief': '{alive} say alive, {dead} say dead, {silent} of {people} say nothing'.format(**m['belief']['state']),
+              'belief': 'On X {same} say as before, {different} say different: {better} better, {worse} worse'.format(**m['belief']['state']),
               'narratives': f"Strongest now: {m['narratives']['state']['top_name'].lower()}, {m['narratives']['state']['lift']:.1f} times usual",
               'band': band_status(m['band']['state']),
               'conditions': f"{'Very tight' if x >= 72 else 'Tight' if x >= 50 else 'Loose, a poor time to add'}, {x:.0f} of 100"}

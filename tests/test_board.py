@@ -169,21 +169,37 @@ class Belief(unittest.TestCase):
         px, _ = synthetic('2026-12-17')
         m = belief.belief_model(Sources({'BTC': px}))
         meta = read_json(f'{ROOT}/cycle_belief.json')
-        last = meta['months'][-1]
-        self.assertEqual((m['state']['alive'], m['state']['dead']), (last[1], last[2]))
-        self.assertEqual(m['state']['alive'] + m['state']['dead'] + m['state']['silent'], meta['people'])
-        self.assertEqual(m['state']['verdict'], 'alive' if last[1] > last[2] else 'dead' if last[2] > last[1] else 'split')
-        rows = m['split']['rows']
-        self.assertEqual(len(rows), len(meta['months']))
-        self.assertTrue(all((share is None) == (a + d < belief.MIN) for _, a, d, share in rows))
-        self.assertTrue(all(share is None or abs(share - a / (a + d)) < 1e-3 for _, a, d, share in rows))
-        self.assertLessEqual(m['split']['price'][0][0], rows[0][0])
-        self.assertGreaterEqual(m['split']['price'][-1][0], rows[-1][0][:8] + '01')
+        last, s = meta['months'][-1], m['state']
+        self.assertEqual((s['same'], s['better'], s['neutral'], s['worse']), tuple(last[1:]))
+        self.assertEqual(s['different'], sum(last[2:]))
+        self.assertEqual(s['same'] + s['different'] + s['silent'], meta['people'])
+        self.assertEqual(s['verdict'], 'as before' if last[1] > sum(last[2:]) else 'different' if sum(last[2:]) > last[1] else 'split')
+        rows = m['stack']['rows']
+        self.assertEqual([r[1:] for r in rows], [r[1:] for r in meta['months']])
+        self.assertLessEqual(m['stack']['price'][0][0], rows[0][0])
+        self.assertGreaterEqual(m['stack']['price'][-1][0], rows[-1][0][:8] + '01')
 
     def test_the_file_holds_counts_only(self):
         meta = read_json(f'{ROOT}/cycle_belief.json')
         self.assertEqual(set(meta), {'asof', 'people', 'top', 'months', 'facts'})
-        self.assertTrue(all(len(r) == 3 and isinstance(r[1], int) and isinstance(r[2], int) and r[1] + r[2] <= meta['people'] for r in meta['months']))
+        self.assertTrue(all(len(r) == 5 and all(isinstance(v, int) and v >= 0 for v in r[1:]) and sum(r[1:]) <= meta['people'] for r in meta['months']))
+
+    def test_as_before_and_different_keep_the_alive_and_dead_counts(self):
+        meta = read_json(f'{ROOT}/cycle_belief.json')                      # counts published before the split by direction; closed months only, the running one still moves
+        was = {'2024-09': (5, 3), '2025-01': (3, 3), '2025-12': (3, 8), '2026-08': (3, 3), '2026-11': (4, 4)}
+        got = {r[0]: (r[1], r[2] + r[3] + r[4]) for r in meta['months']}
+        self.assertEqual({k: got[k] for k in was}, was)
+
+
+class OlderLayout(unittest.TestCase):
+    def test_a_published_version_in_the_old_layout_is_passed_over(self):
+        import unittest.mock as mock
+        old = {'asof': '2026-12-16', 'state': {'alive': 5, 'dead': 4, 'silent': 20, 'people': 29}, 'split': {}}
+        with mock.patch('build.requests.get', return_value=mock.Mock(ok=True, json=lambda: old)):
+            kept, where = build.previous('belief')
+        self.assertEqual(where, 'seed')
+        self.assertIn('stack', kept)
+        self.assertIn('same', kept['state'])
 
 
 class Fallback(unittest.TestCase):

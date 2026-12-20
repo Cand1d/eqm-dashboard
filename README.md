@@ -15,7 +15,7 @@ Where Bitcoin stands in its cycle, rebuilt every day by GitHub Actions: https://
 | `build.py` | puts the page together; a model that fails keeps its last published version and date |
 | `web/` | page, style and one chart component; a chart loads shortly before it scrolls into view |
 | `narratives.csv`, `narratives.json` | attention for ten story types by month, a maintained file: `python tools/update_narratives.py` (Google Trends and GDELT lock out keyless clients after a few requests, so the daily build does not call them) |
-| `cycle_belief.json` | how many of 29 well-known people on X call the four-year cycle alive or dead, by month; counts only, read and sorted by hand, updated by hand |
+| `cycle_belief.json` | how many of 29 well-known people on X say the four-year cycle holds as before or that this time is different (better, no direction, worse), by month; counts only, sorted by fixed written rules, updated every quarter |
 | `forecasts.json` | dated forecasts, append-only: add entries, never edit them |
 | `archive/` | ideas and assets that are no longer updated, frozen on 2026-12-17 |
 | `seed/` | the models as of 2026-12-17, used if a feed fails before the first version is online |

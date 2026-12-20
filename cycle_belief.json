@@ -6,200 +6,276 @@
   [
    "2024-01",
    2,
+   0,
+   0,
    0
   ],
   [
    "2024-02",
    1,
+   0,
+   0,
    0
   ],
   [
    "2024-03",
    2,
-   1
+   1,
+   0,
+   0
   ],
   [
    "2024-04",
    3,
-   1
+   1,
+   0,
+   0
   ],
   [
    "2024-05",
    4,
-   2
+   2,
+   0,
+   0
   ],
   [
    "2024-06",
    4,
-   2
+   2,
+   0,
+   0
   ],
   [
    "2024-07",
    2,
-   3
+   2,
+   1,
+   0
   ],
   [
    "2024-08",
    4,
-   2
+   1,
+   1,
+   0
   ],
   [
    "2024-09",
    5,
-   3
+   1,
+   2,
+   0
   ],
   [
    "2024-10",
    5,
-   2
+   1,
+   1,
+   0
   ],
   [
    "2024-11",
    4,
-   3
+   2,
+   1,
+   0
   ],
   [
    "2024-12",
    3,
-   2
+   2,
+   0,
+   0
   ],
   [
    "2025-01",
    3,
-   3
+   2,
+   1,
+   0
   ],
   [
    "2025-02",
    1,
-   3
+   2,
+   1,
+   0
   ],
   [
    "2025-03",
    1,
-   4
+   2,
+   2,
+   0
   ],
   [
    "2025-04",
    2,
-   3
+   1,
+   2,
+   0
   ],
   [
    "2025-05",
    2,
-   5
+   2,
+   3,
+   0
   ],
   [
    "2025-06",
    3,
-   5
+   2,
+   3,
+   0
   ],
   [
    "2025-07",
    4,
-   3
+   3,
+   0,
+   0
   ],
   [
    "2025-08",
    4,
-   4
+   4,
+   0,
+   0
   ],
   [
    "2025-09",
    5,
-   6
+   5,
+   1,
+   0
   ],
   [
    "2025-10",
    4,
-   6
+   5,
+   1,
+   0
   ],
   [
    "2025-11",
    3,
-   6
+   4,
+   2,
+   0
   ],
   [
    "2025-12",
    3,
-   8
+   4,
+   4,
+   0
   ],
   [
    "2026-01",
    3,
-   7
+   3,
+   4,
+   0
   ],
   [
    "2026-02",
    3,
-   6
+   3,
+   3,
+   0
   ],
   [
    "2026-03",
    4,
-   6
+   1,
+   4,
+   1
   ],
   [
    "2026-04",
    3,
-   6
+   3,
+   2,
+   1
   ],
   [
    "2026-05",
    2,
-   6
+   3,
+   2,
+   1
   ],
   [
    "2026-06",
    2,
-   5
+   3,
+   1,
+   1
   ],
   [
    "2026-07",
    2,
-   3
+   1,
+   1,
+   1
   ],
   [
    "2026-08",
    3,
-   3
+   1,
+   1,
+   1
   ],
   [
    "2026-09",
    3,
-   3
+   2,
+   1,
+   0
   ],
   [
    "2026-10",
    3,
-   3
+   1,
+   2,
+   0
   ],
   [
    "2026-11",
    4,
-   4
+   3,
+   1,
+   0
   ],
   [
    "2026-12",
    5,
-   4
+   2,
+   2,
+   0
   ]
  ],
  "facts": [
   [
    "Measured",
-   "29 well-known people who post about Bitcoin on X: analysts, fund managers, company heads and sceptics. Every post of theirs that names the four-year or halving cycle or a supercycle was read in full and sorted: alive, dead, or no view. One vote per person per three months. Windows with fewer than five people with a view have no value of their own; the line runs straight across them."
+   "29 well-known people who post about Bitcoin on X: analysts, fund managers, company heads and sceptics. Every post of theirs that names the four-year or halving cycle or a supercycle was read in full and sorted. \"As before\": the four-year cycle still holds. \"Different\": it does not, sorted by direction: better (a supercycle, no deep bear market, a longer and higher cycle, institutions carry it), worse (no new high, the cycle fails to the downside), or no direction. One vote per person per three months."
   ],
   [
-   "2024 and 2025",
-   "Through 2024 alive led. From February 2025 dead led in almost every three-month window, most clearly in December 2025 with 8 against 3, two months after the top. It stayed ahead into July 2026, while the price fell by half. Since August 2026 the two camps are level; in December alive is ahead by one voice."
+   "What it shows",
+   "On X, \"this time is different\" almost always meant better. Of 175 posts saying different since 2024, 126 meant better, 46 gave no direction and 3 meant worse. The better camp was largest in September and October 2025, at the top, with five people. After the top many kept saying different but no longer said which way."
+  ],
+  [
+   "Alive or dead",
+   "\"As before\" is the same count as \"the four-year cycle is alive\", \"different\" the same as \"dead\". Through 2024 as before led. From February 2025 different led in almost every three-month window, most clearly in December 2025 with 8 against 3, two months after the top. Since August 2026 the two camps are level; in December as before is ahead by one voice."
   ],
   [
    "Who changed",
-   "Few. One person said he had been wrong about the cycle, three moved the other way. Most of those who called it dead in 2025 no longer post about it."
+   "Few. One person said he had been wrong about the cycle, three moved the other way. Most of those who called it different in 2025 no longer post about it."
   ],
   [
    "Limits",
-   "A small, hand-picked group, and most of them say nothing in any given quarter. Sorting a post is a judgement. This shows what was said, not what moves the price: there is no reliable difference in BTC's path after alive months and after dead months."
+   "The posts were found by words for the cycle. Someone who says \"no new high\", \"the power law is broken\" or \"Bitcoin is dead\" without naming the cycle is missing, so the worse side is undercounted. A small, hand-picked group, and most of them say nothing in any given quarter. Sorting a post is a judgement. This shows what was said, not what moves the price."
   ],
   [
    "Updates",
