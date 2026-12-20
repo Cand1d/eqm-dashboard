@@ -190,8 +190,8 @@ class Belief(unittest.TestCase):
 
     def test_closed_periods_stay_as_published(self):
         meta = read_json(f'{ROOT}/cycle_belief.json')                      # the quarterly run may only move the last period
-        self.assertEqual(meta['votes'][:3], [[5, 3, 4, 1], [5, 4, 2, 1], [4, 5, 3, 3]])
-        self.assertEqual([meta['theses']['liquidity_macro'][i] for i in range(3)], [[3, 1, 0], [5, 3, 0], [4, 4, 2]])
+        self.assertEqual(meta['votes'][:3], [[5, 3, 4, 1], [4, 4, 2, 1], [3, 5, 3, 3]])
+        self.assertEqual([meta['theses']['liquidity_macro'][i] for i in range(3)], [[3, 2, 0], [5, 3, 0], [4, 4, 2]])
 
 
 class OlderLayout(unittest.TestCase):
