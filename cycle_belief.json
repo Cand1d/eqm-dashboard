@@ -1,209 +1,300 @@
 {
  "asof": "2026-12-16",
  "people": 29,
- "top": "2025-10-06",
- "months": [
+ "periods": [
+  {
+   "name": "2024",
+   "short": "2024",
+   "from": "2024-01-01",
+   "to": "2024-12-31"
+  },
+  {
+   "name": "2025 to the top",
+   "short": "2025 to top",
+   "from": "2025-01-01",
+   "to": "2025-10-06"
+  },
+  {
+   "name": "After the top",
+   "short": "After top",
+   "from": "2025-10-07",
+   "to": "2026-06-30"
+  },
+  {
+   "name": "Since July 2026",
+   "short": "Since Jul 26",
+   "from": "2026-07-01",
+   "to": null
+  }
+ ],
+ "votes": [
   [
-   "2024-01",
-   2,
-   0
+   5,
+   3,
+   4,
+   1
   ],
   [
-   "2024-02",
-   1,
-   0
-  ],
-  [
-   "2024-03",
+   4,
+   4,
    2,
    1
   ],
   [
-   "2024-04",
    3,
+   5,
+   3,
+   3
+  ],
+  [
+   6,
+   3,
+   1,
    1
-  ],
-  [
-   "2024-05",
-   4,
-   2
-  ],
-  [
-   "2024-06",
-   4,
-   2
-  ],
-  [
-   "2024-07",
-   2,
-   3
-  ],
-  [
-   "2024-08",
-   4,
-   2
-  ],
-  [
-   "2024-09",
-   5,
-   3
-  ],
-  [
-   "2024-10",
-   5,
-   2
-  ],
-  [
-   "2024-11",
-   4,
-   3
-  ],
-  [
-   "2024-12",
-   3,
-   2
-  ],
-  [
-   "2025-01",
-   3,
-   3
-  ],
-  [
-   "2025-02",
-   1,
-   3
-  ],
-  [
-   "2025-03",
-   1,
-   4
-  ],
-  [
-   "2025-04",
-   2,
-   3
-  ],
-  [
-   "2025-05",
-   2,
-   5
-  ],
-  [
-   "2025-06",
-   3,
-   5
-  ],
-  [
-   "2025-07",
-   4,
-   3
-  ],
-  [
-   "2025-08",
-   4,
-   4
-  ],
-  [
-   "2025-09",
-   5,
-   6
-  ],
-  [
-   "2025-10",
-   4,
-   6
-  ],
-  [
-   "2025-11",
-   3,
-   6
-  ],
-  [
-   "2025-12",
-   3,
-   8
-  ],
-  [
-   "2026-01",
-   3,
-   7
-  ],
-  [
-   "2026-02",
-   3,
-   6
-  ],
-  [
-   "2026-03",
-   4,
-   6
-  ],
-  [
-   "2026-04",
-   3,
-   6
-  ],
-  [
-   "2026-05",
-   2,
-   6
-  ],
-  [
-   "2026-06",
-   2,
-   5
-  ],
-  [
-   "2026-07",
-   2,
-   3
-  ],
-  [
-   "2026-08",
-   3,
-   3
-  ],
-  [
-   "2026-09",
-   3,
-   3
-  ],
-  [
-   "2026-10",
-   3,
-   3
-  ],
-  [
-   "2026-11",
-   4,
-   4
-  ],
-  [
-   "2026-12",
-   5,
-   4
   ]
  ],
+ "theses": {
+  "cycle_clock": [
+   [
+    2,
+    4,
+    0
+   ],
+   [
+    3,
+    3,
+    0
+   ],
+   [
+    3,
+    6,
+    0
+   ],
+   [
+    2,
+    3,
+    0
+   ]
+  ],
+  "liquidity_macro": [
+   [
+    3,
+    2,
+    0
+   ],
+   [
+    5,
+    3,
+    0
+   ],
+   [
+    4,
+    4,
+    2
+   ],
+   [
+    0,
+    2,
+    0
+   ]
+  ],
+  "institutions_etf": [
+   [
+    4,
+    1,
+    0
+   ],
+   [
+    3,
+    3,
+    1
+   ],
+   [
+    4,
+    1,
+    0
+   ],
+   [
+    1,
+    0,
+    0
+   ]
+  ],
+  "maturity": [
+   [
+    1,
+    1,
+    1
+   ],
+   [
+    3,
+    0,
+    0
+   ],
+   [
+    2,
+    1,
+    0
+   ],
+   [
+    1,
+    0,
+    0
+   ]
+  ],
+  "states_policy": [
+   [
+    2,
+    0,
+    0
+   ],
+   [
+    2,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    0
+   ]
+  ],
+  "other_assets": [
+   [
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    1
+   ],
+   [
+    1,
+    0,
+    2
+   ],
+   [
+    0,
+    1,
+    1
+   ]
+  ],
+  "technical_risk": [
+   [
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    1
+   ],
+   [
+    0,
+    0,
+    1
+   ]
+  ],
+  "treasury_companies": [
+   [
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    0
+   ],
+   [
+    1,
+    1,
+    0
+   ],
+   [
+    0,
+    0,
+    0
+   ]
+  ],
+  "valuation_model": [
+   [
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    0,
+    0
+   ],
+   [
+    1,
+    0,
+    0
+   ]
+  ],
+  "other": [
+   [
+    1,
+    0,
+    0
+   ],
+   [
+    2,
+    1,
+    0
+   ],
+   [
+    2,
+    0,
+    1
+   ],
+   [
+    1,
+    0,
+    0
+   ]
+  ]
+ },
  "facts": [
   [
    "Measured",
-   "29 well-known people who post about Bitcoin on X: analysts, fund managers, company heads and sceptics. Every post of theirs that names the four-year or halving cycle or a supercycle was read in full and sorted: alive, dead, or no view. One vote per person per three months. Windows with fewer than five people with a view have no value of their own; the line runs straight across them."
+   "29 well-known people who post about Bitcoin on X: analysts, fund managers, company heads and sceptics. Every post of theirs that names the cycle or liquidity was read in full, three times independently, and the majority counts: does it say this cycle runs as before, or that this time is different, which way, and why. A dot is one person. In the top row a person counts once, by what most of their posts say. In the rows below, a person with several reasons has a dot in each."
   ],
   [
-   "2024 and 2025",
-   "Through 2024 alive led. From February 2025 dead led in almost every three-month window, most clearly in December 2025 with 8 against 3, two months after the top. It stayed ahead into July 2026, while the price fell by half. Since August 2026 the two camps are level; in December alive is ahead by one voice."
+   "What it shows",
+   "Before the top, \"different\" meant better: liquidity, institutions, a calmer asset. The worse versions came after the fall: other assets taking over, technical risk, liquidity no longer helping. Since July 2026 the two sides are close, with \"as before\" one voice ahead."
   ],
   [
-   "Who changed",
-   "Few. One person said he had been wrong about the cycle, three moved the other way. Most of those who called it dead in 2025 no longer post about it."
+   "Alive or dead",
+   "This card replaces \"Four-year cycle: alive or dead?\". \"As before\" is the earlier \"alive\", \"different\" the earlier \"dead\", now read more widely and with the reason."
   ],
   [
    "Limits",
-   "A small, hand-picked group, and most of them say nothing in any given quarter. Sorting a post is a judgement. This shows what was said, not what moves the price: there is no reliable difference in BTC's path after alive months and after dead months."
+   "A small, hand-picked group, and more than half of them say nothing in a given period. The posts were found by words for the cycle and for liquidity, so a view stated without them is missing. Sorting a post is a judgement: two readings of the same post agree in about four of five cases where a view is stated; they never confused better with worse. This shows what was said, not what moves the price."
   ],
   [
    "Updates",
-   "Every quarter. The file is cycle_belief.json."
+   "Every quarter, the last column only. The file is cycle_belief.json."
   ]
  ]
 }

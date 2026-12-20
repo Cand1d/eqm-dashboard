@@ -126,39 +126,78 @@ function heat(el, o) {
   el.onpointermove = el.onpointerdown = move;
   el.onpointerleave = () => { tip.style.display = 'none'; pick.setAttribute('visibility', 'hidden'); };
 }
-/* ---------- alive or dead: the price on top, below one line between "all alive" and "all dead" ---------- */
-function split(el, o) {
-  const W = el.clientWidth, L = 68, R = 10, top = 10, ph = W < 440 ? 120 : 150, gap = 18, mh = W < 440 ? 130 : 150, y2 = top + ph + gap, H = y2 + mh + 26;
-  const x0 = T(o.price[0][0]), x1 = T(o.price[o.price.length - 1][0]), X = d => L + (T(d) - x0) / (x1 - x0) * (W - L - R);
-  const vals = o.price.map(p => p[1]), lo = Math.log10(Math.min(...vals) * .9), hi = Math.log10(Math.max(...vals) * 1.1);
-  const Y = v => top + (1 - (Math.log10(v) - lo) / (hi - lo)) * ph, S = v => y2 + (1 - v) * mh;
+/* ---------- this time is different: one dot per person, by what they say and why, period by period ---------- */
+function theses(el, o) {
+  const W = el.clientWidth, narrow = W < 470, L = narrow ? 0 : W < 700 ? 196 : 232, n = o.cols.length, cw = (W - L) / n, step = 13, per = Math.max(3, Math.floor((cw - 10) / step)), head = 30;
+  const lines = k => Math.max(1, Math.ceil(k / per)), all = [['The cycle runs as before', o.same.map(s => [s, 0, 0, 0])]].concat(o.rows.map(([name, c]) => [name, c.map(v => [0, ...v])]));
+  const fills = [COLOR.ink, COLOR.low, COLOR.gray, COLOR.high], cells = [];
+  let y = head, g = '';
+  (cw < 104 ? o.short : o.cols).forEach((c, i) => { g += `<text x="${L + i * cw + 4}" y="16" style="font-size:${cw < 104 ? 11.5 : 12}px;fill:${i === n - 1 ? COLOR.ink : MUTE};font-weight:${i === n - 1 ? 600 : 400}">${esc(c)}</text>`; });
+  all.forEach(([name, cs], ri) => {
+    const h = Math.max(...cs.map(c => lines(c.reduce((a, b) => a + b, 0)))) * step + (narrow ? 30 : 14);
+    g += `<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="${ri === 1 ? MUTE : GRID}"/><text x="0" y="${narrow ? y + 16 : y + h / 2 + 4}" style="font-size:12.5px;fill:${COLOR.ink};font-weight:${ri ? 400 : 600}">${esc(name)}</text>`;
+    cs.forEach((c, i) => {
+      const dots = c.flatMap((k, j) => Array(k).fill(fills[j])), x0 = L + i * cw + 9, y0 = y + (narrow ? 28 : h / 2 - (lines(dots.length) - 1) * step / 2);
+      dots.forEach((f, d) => { g += `<circle cx="${x0 + (d % per) * step}" cy="${y0 + Math.floor(d / per) * step}" r="4.6" fill="${f}"/>`; });
+      cells.push([L + i * cw, y, cw, h, name, o.cols[i], c]);
+    });
+    y += h;
+  });
+  g += `<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="${GRID}"/>`;
+  if (!narrow) for (let i = 1; i < n; i++) g += `<line x1="${L + i * cw}" x2="${L + i * cw}" y1="${head - 8}" y2="${y}" stroke="${GRID}"/>`;
+  el.innerHTML = `<svg height="${y + 4}" viewBox="0 0 ${W} ${y + 4}" role="img" aria-label="People on X by what they say about this Bitcoin cycle, by reason and period; each dot is one person">${g}</svg><div class="tip"></div>`;
+  const tip = $('.tip', el);
+  el.onpointermove = el.onpointerdown = e => {
+    const b = el.getBoundingClientRect(), x = e.clientX - b.left, yy = e.clientY - b.top, c = cells.find(c => x >= c[0] && x < c[0] + c[2] && yy >= c[1] && yy < c[1] + c[3]);
+    if (!c) { tip.style.display = 'none'; return; }
+    const v = c[6];
+    tip.innerHTML = `<b>${esc(c[4])}</b>${esc(c[5])}<br>` + (c[4] === all[0][0] ? `${v[0]} people` : `Better: ${v[1]}<br>No direction: ${v[2]}<br>Worse: ${v[3]}`);
+    tip.style.display = 'block'; tip.style.left = Math.max(0, Math.min(x + 12, W - tip.offsetWidth)) + 'px'; tip.style.top = Math.max(0, yy - 70) + 'px';
+  };
+  el.onpointerleave = () => { tip.style.display = 'none'; };
+}
+/* ---------- the halving clock as a dial: one turn per cycle, the price winding outward ---------- */
+function dial(el, o) {
+  const W = Math.min(el.clientWidth, 480), cx = W / 2, cy = W / 2, Rm = W / 2 - 46, r0 = Rm * .1;
+  const lo = Math.log10(8), hi = Math.log10(Math.max(...o.path.map(p => p[2])) * 1.25), cur = Math.floor(o.path[o.path.length - 1][1]);
+  const rad = v => r0 + (Math.log10(v) - lo) / (hi - lo) * (Rm - r0), P = (f, r) => [cx + r * Math.sin(2 * Math.PI * f), cy - r * Math.cos(2 * Math.PI * f)];
+  const wedge = (a, b) => { const [x0, y0] = P(a, Rm), [x1, y1] = P(b, Rm), [x2, y2] = P(b, r0), [x3, y3] = P(a, r0); return `M${x0} ${y0}A${Rm} ${Rm} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${r0} ${r0} 0 0 0 ${x3} ${y3}Z`; };
+  const side = { top: 'high', low: 'low' };
   let g = '';
-  [20000, 50000, 80000, 120000, 200000].filter(v => Math.log10(v) > lo && Math.log10(v) < hi).forEach(v => { g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">$${num(v)}</text>`; });
-  g += `<path d="${o.price.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join('')}" fill="none" stroke="${COLOR.ink}" stroke-width="2" stroke-linejoin="round"/>`;
-  const pts = o.rows.filter(r => r[3] != null).map(r => [X(r[0]), S(r[3])]);                      // months without a share are bridged
-  const area = `M${pts[0][0].toFixed(1)} ${S(.5)}` + pts.map(p => 'L' + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('') + `L${pts[pts.length - 1][0].toFixed(1)} ${S(.5)}Z`, id = 'c' + Math.round(W);
-  g += `<clipPath id="${id}u"><rect x="${L}" y="${y2}" width="${W - L - R}" height="${S(.5) - y2}"/></clipPath><clipPath id="${id}d"><rect x="${L}" y="${S(.5)}" width="${W - L - R}" height="${y2 + mh - S(.5)}"/></clipPath>`;
-  g += `<path d="${area}" fill="${WASH.low}" clip-path="url(#${id}u)"/><path d="${area}" fill="${WASH.high}" clip-path="url(#${id}d)"/>`;
-  [[1, 'All alive'], [.5, 'Split'], [0, 'All dead']].forEach(([v, n]) => { g += `<line x1="${L}" x2="${W - R}" y1="${S(v)}" y2="${S(v)}" stroke="${v === .5 ? MUTE : GRID}"/><text x="${L - 8}" y="${S(v) + 4}" text-anchor="end">${n}</text>`; });
-  if (o.top && T(o.top) > x0) g += `<line x1="${X(o.top)}" x2="${X(o.top)}" y1="${top}" y2="${y2 + mh}" stroke="${COLOR.gray}"/>`;
-  g += `<path d="${pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('')}" fill="none" stroke="${COLOR.ink}" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round"/>`;
-  g += `<circle cx="${pts[pts.length - 1][0]}" cy="${pts[pts.length - 1][1]}" r="5" fill="${COLOR.ink}" stroke="#fff" stroke-width="2"/>`;
-  for (let y = new Date(x0).getUTCFullYear(); y <= new Date(x1).getUTCFullYear(); y++) { const p = X(y + '-07-01'); if (p > L + 14 && p < W - R - 14) g += `<text x="${p}" y="${H - 6}" text-anchor="middle">${y}</text>`; }
-  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="BTC price above; below, whether well-known people say the four-year cycle is alive or dead">${g}<line class="cross" y1="${top}" y2="${y2 + mh}" stroke="${COLOR.gray}" visibility="hidden"/></svg><div class="tip"></div>`;
-  const tip = $('.tip', el), cross = $('.cross', el);
+  o.windows.forEach(([k, a, b]) => { g += `<path d="${wedge(a, b)}" fill="${WASH[side[k]]}"/>`; });
+  [100, 1000, 10000, 100000].forEach(v => { g += `<circle cx="${cx}" cy="${cy}" r="${rad(v)}" fill="none" stroke="${GRID}"/><text x="${cx + 4}" y="${cy - rad(v) - 3}" style="font-size:11px">$${v >= 1000 ? v / 1000 + 'K' : v}</text>`; });
+  g += `<circle cx="${cx}" cy="${cy}" r="${Rm}" fill="none" stroke="${COLOR.gray}"/><line x1="${cx}" y1="${cy - r0}" x2="${cx}" y2="${cy - Rm - 6}" stroke="${COLOR.gray}"/>`;
+  [[0, 'Halving'], [.25, '+1 year'], [.5, 'Mid-cycle'], [.75, '\u22121 year']].forEach(([f, t]) => {
+    const [x0, y0] = P(f, Rm), [x1, y1] = P(f, Rm + 6), [tx, ty] = P(f, Rm + 18);
+    g += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${COLOR.gray}"/><text x="${tx}" y="${ty + 4}" text-anchor="${f === .25 ? 'start' : f === .75 ? 'end' : 'middle'}" dx="${f === .25 ? -8 : f === .75 ? 8 : 0}">${t}</text>`;
+  });
+  o.windows.forEach(([k, a, b]) => [a, b].forEach(f => { const [x0, y0] = P(f, r0), [x1, y1] = P(f, Rm); g += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${COLOR[side[k]]}" stroke-opacity=".55"/>`; }));
+  const pts = o.path.map(p => P(p[1], rad(p[2]))), seg = (a, b) => pts.slice(a, b).map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
+  const k = o.path.findIndex(p => p[1] >= cur), n = pts.length - 1;
+  o.path.filter((p, i) => i === 0 || Math.floor(p[1]) > Math.floor(o.path[i - 1][1])).forEach(p => { g += `<text x="${cx - 5}" y="${cy - rad(p[2]) + 4}" text-anchor="end" style="font-size:11px;fill:${COLOR.ink}">${p[0].slice(0, 4)}</text>`; });
+  g += `<path d="${seg(0, k + 1)}" fill="none" stroke="${COLOR.gray}" stroke-width="1.5" stroke-linejoin="round"/><path d="${seg(k, pts.length)}" fill="none" stroke="${COLOR.ink}" stroke-width="2.25" stroke-linejoin="round"/>`;
+  [[o.tops, 'high'], [o.lows, 'low']].forEach(([list, c]) => list.forEach(m => { const [x, y] = P(m.pos, rad(m.price)); g += `<circle cx="${x}" cy="${y}" r="5" fill="${COLOR[c]}" stroke="#fff" stroke-width="2"/>`; }));
+  const [ex, ey] = P(o.path[n][1], Rm), [lx, ly] = P(o.path[n][1], Rm + 18);
+  g += `<line x1="${pts[n][0]}" y1="${pts[n][1]}" x2="${ex}" y2="${ey}" stroke="${COLOR.ink}" stroke-dasharray="3 3"/><circle cx="${pts[n][0]}" cy="${pts[n][1]}" r="6" fill="${COLOR.ink}" stroke="#fff" stroke-width="2"/><text class="now" x="${lx}" y="${ly + 4}" text-anchor="${o.path[n][1] % 1 > .5 ? 'end' : 'start'}">Today</text>`;
+  el.innerHTML = `<svg height="${W}" viewBox="0 0 ${W} ${W}" style="max-width:${W}px;margin:0 auto" role="img" aria-label="BTC price wound around the halving cycle: the angle is the day in the cycle, the distance from the centre the price">${g}<circle class="pick" r="5" fill="none" stroke="${COLOR.ink}" stroke-width="1.5" visibility="hidden"/></svg><div class="tip"></div>`;
+  const tip = $('.tip', el), pick = $('.pick', el), svg = $('svg', el);
   const move = e => {
-    const t = x0 + (e.clientX - el.getBoundingClientRect().left - L) / (W - L - R) * (x1 - x0);
-    if (t < x0 || t > x1) return;
-    const near = (list, at) => list.reduce((b, r) => Math.abs(T(r[0]) - at) < Math.abs(T(b[0]) - at) ? r : b), r = near(o.rows, t), p = X(r[0]);
-    cross.setAttribute('x1', p); cross.setAttribute('x2', p); cross.setAttribute('visibility', 'visible');
-    tip.innerHTML = `<b>Three months to ${month(r[0])}</b>BTC: ${usd(near(o.price, T(r[0]))[1])}<br>Alive: ${r[1]} people<br>Dead: ${r[2]} people` + (r[3] == null ? '<br>Too few for a verdict' : '');
+    const b = svg.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+    let j = 0, best = 1e9;
+    pts.forEach((p, i) => { const d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < best) { best = d; j = i; } });
+    if (best > 900) { tip.style.display = 'none'; pick.setAttribute('visibility', 'hidden'); return; }
+    const p = o.path[j];
+    pick.setAttribute('cx', pts[j][0]); pick.setAttribute('cy', pts[j][1]); pick.setAttribute('visibility', 'visible');
+    tip.innerHTML = `<b>${date(p[0])}</b>BTC: ${usd(p[2])}<br>${p[3] <= p[4] ? `Day ${p[3]} after the halving` : `${p[4]} days before the next halving`}`;
     tip.style.display = 'block';
-    const w = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(p + 12 + w > W ? p - w - 12 : p + 12, W - w)) + 'px';
+    const pb = el.getBoundingClientRect();
+    tip.style.left = Math.max(0, Math.min(e.clientX - pb.left + 12, el.clientWidth - tip.offsetWidth)) + 'px'; tip.style.top = Math.max(0, e.clientY - pb.top - 58) + 'px';
   };
   el.onpointermove = el.onpointerdown = move;
-  el.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
+  el.onpointerleave = () => { tip.style.display = 'none'; pick.setAttribute('visibility', 'hidden'); };
 }
-const splitLegend = () => `<div class="legend"><span><i style="background:${COLOR.ink}"></i>BTC</span><span><i class="band" style="background:${WASH.low}"></i>Majority says alive</span><span><i class="band" style="background:${WASH.high}"></i>Majority says dead</span><span><i class="mark" style="background:${COLOR.gray}"></i>Cycle top</span></div>`;
+const dialLegend = () => `<div class="legend"><span><i style="background:${COLOR.ink}"></i>BTC, this cycle</span><span><i style="background:${COLOR.gray}"></i>Earlier cycles</span><span><i class="dot" style="background:${COLOR.high}"></i>Top</span><span><i class="dot" style="background:${COLOR.low}"></i>Low</span><span><i class="band" style="background:${WASH.high}"></i>Top window</span><span><i class="band" style="background:${WASH.low}"></i>Low window</span></div>`;
+const thesesLegend = () => `<div class="legend"><span><i class="dot" style="background:${COLOR.ink}"></i>As before</span><span><i class="dot" style="background:${COLOR.low}"></i>Different: better</span><span><i class="dot" style="background:${COLOR.gray}"></i>Different: no direction</span><span><i class="dot" style="background:${COLOR.high}"></i>Different: worse</span></div>`;
 const heatLegend = () => `<div class="legend"><span><i class="band" style="background:#fff;border:1px solid ${GRID}"></i>Usual or less</span><span><i class="band" style="background:#eceff2"></i>Too little data</span><span><i class="band" style="background:rgba(23,33,43,.5)"></i>Twice</span><span><i class="band" style="background:${COLOR.ink}"></i>Three times or more</span><span><i class="mark" style="background:${COLOR.low}"></i>Low</span><span><i class="mark" style="background:${COLOR.high}"></i>Top</span></div>`;
 const legend = o => '<div class="legend">' + [...o.series.map(s => ['', COLOR[s[1]], s[0]]), ...(o.mark_name ? [['mark', COLOR.gray, o.mark_name]] : []), ...(o.band_names || []).map(b => ['band', WASH[b[1]], b[0]]), ...(o.dot_names || []).map(b => ['dot', COLOR[b[1]], b[0]])]
   .map(([k, c, n]) => `<span><i class="${k}" style="background:${c}"></i>${esc(n)}</span>`).join('') + '</div>';
@@ -178,9 +217,18 @@ async function fill(el, path, id) {
   let m;
   try { m = await load(path); } catch (e) { $('.body', el).innerHTML = '<p class="status">The chart did not load. Please reload the page.</p>'; return; }
   const c = m.chart, late = SUMMARY.late[id], b = $('.body', el), info = $('.info', el);
-  b.innerHTML = (c && c.ranges ? `<div class="mini">${[['2 years', 2], ['5 years', 5], ['All', 0]].map(([t, v]) => `<button data-r="${v}" aria-pressed="${!v}">${t}</button>`).join('')}</div>` : '') + (c ? '<div class="plot"></div>' + legend(c) : m.heat ? '<div class="plot"></div>' + heatLegend() : m.split ? '<div class="plot"></div>' + splitLegend() : table(m.table));
+  b.innerHTML = (c && c.ranges ? `<div class="mini">${[['2 years', 2], ['5 years', 5], ['All', 0]].map(([t, v]) => `<button data-r="${v}" aria-pressed="${!v}">${t}</button>`).join('')}</div>` : '') + (c ? '<div class="plot"></div>' + legend(c) : m.heat ? '<div class="plot"></div>' + heatLegend() : m.theses ? '<div class="plot"></div>' + thesesLegend() : table(m.table));
   info.innerHTML = `<p>${esc(m.question)}</p><dl>${m.facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="asof">Data to ${date(m.asof)}${late ? '. A source did not answer, this is the last good version' : ''}.</p>`;
-  if (m.heat || m.split) { const plot = $('.plot', b), fn = () => { if (plot.isConnected && plot.clientWidth) (m.heat ? heat(plot, m.heat) : split(plot, m.split)); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); return; }
+  if (m.dial) {                                                           // two views of the same clock: the dial first, the time line behind a button
+    const view = v => {
+      b.innerHTML = `<div class="mini">${[['Dial', 'dial'], ['Time line', 'line']].map(([t, k]) => `<button data-v="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div><div class="plot"></div>` + (v === 'dial' ? dialLegend() : legend(c));
+      const plot = $('.plot', b);
+      if (v === 'dial') { const fn = () => { if (plot.isConnected && plot.clientWidth) dial(plot, m.dial); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); } else draw(plot, c, 0);
+      b.querySelectorAll('.mini button').forEach(q => q.onclick = () => view(q.dataset.v));
+    };
+    view('dial'); return;
+  }
+  if (m.heat || m.theses) { const plot = $('.plot', b), fn = () => { if (plot.isConnected && plot.clientWidth) (m.heat ? heat(plot, m.heat) : theses(plot, m.theses)); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); return; }
   if (!c) return;
   const redraw = draw($('.plot', b), c, 0);
   b.querySelectorAll('.mini button').forEach(q => q.onclick = () => { b.querySelectorAll('.mini button').forEach(x => x.setAttribute('aria-pressed', x === q)); redraw(+q.dataset.r); });

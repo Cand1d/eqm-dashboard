@@ -126,6 +126,23 @@ class Narratives(unittest.TestCase):
         self.assertTrue(pd.isna(t.loc['2016-06', 'lift_energy']))
 
 
+class Dial(unittest.TestCase):
+    def test_tops_and_lows_sit_by_days(self):
+        px, h = synthetic('2026-12-17')
+        c = clock.Clock(px, h)
+        d = clock.dial(c)
+        self.assertEqual([t['after'] for t in d['tops']], [371, 525, 546, 534])
+        (_, a, b), (_, la, lb) = d['windows']
+        inside = [a <= t['pos'] % 1 <= b for t in d['tops']]
+        self.assertEqual(inside, [False, True, True, True])                # the 2013 top came before the window
+        self.assertTrue(all(la <= l['pos'] % 1 <= lb for l in d['lows']))  # every low 450 to 550 days before the next halving
+        self.assertTrue(all(450 <= l['before'] <= 550 for l in d['lows']))
+        pos = [p[1] for p in d['path']]
+        self.assertTrue(all(y >= x for x, y in zip(pos, pos[1:])))         # the line never runs backwards
+        self.assertEqual(d['path'][-1][0], '2026-12-17')
+        self.assertAlmostEqual(d['path'][0][1], 1.0, places=3)
+
+
 class Band(unittest.TestCase):
     def test_average_and_days_follow_the_price(self):
         from board import band
@@ -149,24 +166,43 @@ class Band(unittest.TestCase):
 class Belief(unittest.TestCase):
     def test_counts_and_verdict_are_read_off_the_file(self):
         from board import belief
-        px, _ = synthetic('2026-12-17')
-        m = belief.belief_model(Sources({'BTC': px}))
+        m = belief.belief_model()
         meta = read_json(f'{ROOT}/cycle_belief.json')
-        last = meta['months'][-1]
-        self.assertEqual((m['state']['alive'], m['state']['dead']), (last[1], last[2]))
-        self.assertEqual(m['state']['alive'] + m['state']['dead'] + m['state']['silent'], meta['people'])
-        self.assertEqual(m['state']['verdict'], 'alive' if last[1] > last[2] else 'dead' if last[2] > last[1] else 'split')
-        rows = m['split']['rows']
-        self.assertEqual(len(rows), len(meta['months']))
-        self.assertTrue(all((share is None) == (a + d < belief.MIN) for _, a, d, share in rows))
-        self.assertTrue(all(share is None or abs(share - a / (a + d)) < 1e-3 for _, a, d, share in rows))
-        self.assertLessEqual(m['split']['price'][0][0], rows[0][0])
-        self.assertGreaterEqual(m['split']['price'][-1][0], rows[-1][0][:8] + '01')
+        last, s = meta['votes'][-1], m['state']
+        self.assertEqual((s['same'], s['better'], s['open'], s['worse']), tuple(last))
+        self.assertEqual(s['different'], sum(last[1:]))
+        self.assertEqual(s['verdict'], 'as before' if last[0] > sum(last[1:]) else 'different' if sum(last[1:]) > last[0] else 'split')
+        th = m['theses']
+        self.assertEqual(th['same'], [v[0] for v in meta['votes']])
+        self.assertEqual(len(th['cols']), len(meta['periods']))
+        self.assertTrue(all(len(cells) == len(th['cols']) and all(len(c) == 3 for c in cells) for _, cells in th['rows']))
+        self.assertTrue(all(sum(sum(c) for c in cells) > 0 for _, cells in th['rows']))         # empty reasons are not drawn
 
     def test_the_file_holds_counts_only(self):
+        from board import belief
         meta = read_json(f'{ROOT}/cycle_belief.json')
-        self.assertEqual(set(meta), {'asof', 'people', 'top', 'months', 'facts'})
-        self.assertTrue(all(len(r) == 3 and isinstance(r[1], int) and isinstance(r[2], int) and r[1] + r[2] <= meta['people'] for r in meta['months']))
+        self.assertEqual(set(meta), {'asof', 'people', 'periods', 'votes', 'theses', 'facts'})
+        n, k = meta['people'], len(meta['periods'])
+        self.assertTrue(len(meta['votes']) == k and all(len(v) == 4 and all(isinstance(x, int) and x >= 0 for x in v) and sum(v) <= n for v in meta['votes']))
+        self.assertEqual(set(meta['theses']), {key for key, _ in belief.REASONS})
+        self.assertTrue(all(len(cells) == k and all(len(c) == 3 and all(isinstance(x, int) and 0 <= x <= n for x in c) for c in cells) for cells in meta['theses'].values()))
+        self.assertTrue(all(set(p) == {'name', 'short', 'from', 'to'} for p in meta['periods']))
+
+    def test_closed_periods_stay_as_published(self):
+        meta = read_json(f'{ROOT}/cycle_belief.json')                      # the quarterly run may only move the last period
+        self.assertEqual(meta['votes'][:3], [[5, 3, 4, 1], [4, 4, 2, 1], [3, 5, 3, 3]])
+        self.assertEqual([meta['theses']['liquidity_macro'][i] for i in range(3)], [[3, 2, 0], [5, 3, 0], [4, 4, 2]])
+
+
+class OlderLayout(unittest.TestCase):
+    def test_a_published_version_in_the_old_layout_is_passed_over(self):
+        import unittest.mock as mock
+        old = {'asof': '2026-12-16', 'state': {'alive': 5, 'dead': 4, 'silent': 20, 'people': 29}, 'split': {}}
+        with mock.patch('build.requests.get', return_value=mock.Mock(ok=True, json=lambda: old)):
+            kept, where = build.previous('belief')
+        self.assertEqual(where, 'seed')
+        self.assertIn('theses', kept)
+        self.assertIn('same', kept['state'])
 
 
 class Fallback(unittest.TestCase):
@@ -174,7 +210,7 @@ class Fallback(unittest.TestCase):
         build.LIVE = 'http://127.0.0.1:9/'
         m, kept = build.models(Sources(fail='yahoo,coinmetrics,blockchain,fred,fed'))
         s = build.summary(m, kept)
-        self.assertEqual(set(m) - set(kept), {'narratives'})           # the one model that needs no feed
+        self.assertEqual(set(m) - set(kept), {'narratives', 'belief'})  # the two models that need no feed
         self.assertEqual(s['date'], read_json(f'{ROOT}/seed/trend.json')['asof'])
         self.assertIn('p2v', s['late'])
         self.assertTrue(all(title and status for _, title, status in s['cards']))
