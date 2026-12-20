@@ -35,7 +35,7 @@ MORE = [('floor', 'Realized floor'), ('eqm', 'EQM risk'), ('years', 'Years'), ('
 LATE = {'conditions': 14, 'floor': 4, 'path': 4, 'narratives': 75, 'belief': 120}      # days a model may trail the price before the page says so
 
 
-SHAPE = {'belief': 'stack'}                                           # a kept version must have this part, or the page could not draw it
+SHAPE = {'belief': 'theses'}                                           # a kept version must have this part, or the page could not draw it
 
 
 def previous(name):
@@ -94,7 +94,7 @@ def models(src):
     add('rule', lambda: clock.rule_model(ck()))
     add('conditions', lambda: conditions.conditions_model(src, turns))
     add('narratives', lambda: narratives.narratives_model(c))
-    add('belief', lambda: belief.belief_model(src))
+    add('belief', lambda: belief.belief_model())
     for coin in COINS:
         add(f'eqm-{coin.lower()}', lambda: eqm.build(coin, src))
     return out, kept

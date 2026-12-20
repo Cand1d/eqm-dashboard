@@ -166,29 +166,32 @@ class Band(unittest.TestCase):
 class Belief(unittest.TestCase):
     def test_counts_and_verdict_are_read_off_the_file(self):
         from board import belief
-        px, _ = synthetic('2026-12-17')
-        m = belief.belief_model(Sources({'BTC': px}))
+        m = belief.belief_model()
         meta = read_json(f'{ROOT}/cycle_belief.json')
-        last, s = meta['months'][-1], m['state']
-        self.assertEqual((s['same'], s['better'], s['neutral'], s['worse']), tuple(last[1:]))
-        self.assertEqual(s['different'], sum(last[2:]))
-        self.assertEqual(s['same'] + s['different'] + s['silent'], meta['people'])
-        self.assertEqual(s['verdict'], 'as before' if last[1] > sum(last[2:]) else 'different' if sum(last[2:]) > last[1] else 'split')
-        rows = m['stack']['rows']
-        self.assertEqual([r[1:] for r in rows], [r[1:] for r in meta['months']])
-        self.assertLessEqual(m['stack']['price'][0][0], rows[0][0])
-        self.assertGreaterEqual(m['stack']['price'][-1][0], rows[-1][0][:8] + '01')
+        last, s = meta['votes'][-1], m['state']
+        self.assertEqual((s['same'], s['better'], s['open'], s['worse']), tuple(last))
+        self.assertEqual(s['different'], sum(last[1:]))
+        self.assertEqual(s['verdict'], 'as before' if last[0] > sum(last[1:]) else 'different' if sum(last[1:]) > last[0] else 'split')
+        th = m['theses']
+        self.assertEqual(th['same'], [v[0] for v in meta['votes']])
+        self.assertEqual(len(th['cols']), len(meta['periods']))
+        self.assertTrue(all(len(cells) == len(th['cols']) and all(len(c) == 3 for c in cells) for _, cells in th['rows']))
+        self.assertTrue(all(sum(sum(c) for c in cells) > 0 for _, cells in th['rows']))         # empty reasons are not drawn
 
     def test_the_file_holds_counts_only(self):
+        from board import belief
         meta = read_json(f'{ROOT}/cycle_belief.json')
-        self.assertEqual(set(meta), {'asof', 'people', 'top', 'months', 'facts'})
-        self.assertTrue(all(len(r) == 5 and all(isinstance(v, int) and v >= 0 for v in r[1:]) and sum(r[1:]) <= meta['people'] for r in meta['months']))
+        self.assertEqual(set(meta), {'asof', 'people', 'periods', 'votes', 'theses', 'facts'})
+        n, k = meta['people'], len(meta['periods'])
+        self.assertTrue(len(meta['votes']) == k and all(len(v) == 4 and all(isinstance(x, int) and x >= 0 for x in v) and sum(v) <= n for v in meta['votes']))
+        self.assertEqual(set(meta['theses']), {key for key, _ in belief.REASONS})
+        self.assertTrue(all(len(cells) == k and all(len(c) == 3 and all(isinstance(x, int) and 0 <= x <= n for x in c) for c in cells) for cells in meta['theses'].values()))
+        self.assertTrue(all(set(p) == {'name', 'short', 'from', 'to'} for p in meta['periods']))
 
-    def test_as_before_and_different_keep_the_alive_and_dead_counts(self):
-        meta = read_json(f'{ROOT}/cycle_belief.json')                      # counts published before the split by direction; closed months only, the running one still moves
-        was = {'2024-09': (5, 3), '2025-01': (3, 3), '2025-12': (3, 8), '2026-08': (3, 3), '2026-11': (4, 4)}
-        got = {r[0]: (r[1], r[2] + r[3] + r[4]) for r in meta['months']}
-        self.assertEqual({k: got[k] for k in was}, was)
+    def test_closed_periods_stay_as_published(self):
+        meta = read_json(f'{ROOT}/cycle_belief.json')                      # the quarterly run may only move the last period
+        self.assertEqual(meta['votes'][:3], [[5, 3, 4, 1], [5, 4, 2, 1], [4, 5, 3, 3]])
+        self.assertEqual([meta['theses']['liquidity_macro'][i] for i in range(3)], [[3, 1, 0], [5, 3, 0], [4, 4, 2]])
 
 
 class OlderLayout(unittest.TestCase):
@@ -198,7 +201,7 @@ class OlderLayout(unittest.TestCase):
         with mock.patch('build.requests.get', return_value=mock.Mock(ok=True, json=lambda: old)):
             kept, where = build.previous('belief')
         self.assertEqual(where, 'seed')
-        self.assertIn('stack', kept)
+        self.assertIn('theses', kept)
         self.assertIn('same', kept['state'])
 
 
@@ -207,7 +210,7 @@ class Fallback(unittest.TestCase):
         build.LIVE = 'http://127.0.0.1:9/'
         m, kept = build.models(Sources(fail='yahoo,coinmetrics,blockchain,fred,fed'))
         s = build.summary(m, kept)
-        self.assertEqual(set(m) - set(kept), {'narratives'})           # the one model that needs no feed
+        self.assertEqual(set(m) - set(kept), {'narratives', 'belief'})  # the two models that need no feed
         self.assertEqual(s['date'], read_json(f'{ROOT}/seed/trend.json')['asof'])
         self.assertIn('p2v', s['late'])
         self.assertTrue(all(title and status for _, title, status in s['cards']))
