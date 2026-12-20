@@ -158,6 +158,35 @@ function split(el, o) {
   el.onpointermove = el.onpointerdown = move;
   el.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
 }
+/* ---------- cycles laid over each other from their tops: the running one in ink, the earlier ones grey ---------- */
+function overlay(el, o) {
+  const W = el.clientWidth, H = W < 440 ? 260 : 300, L = 52, R = W < 440 ? 34 : 44, top = 10, bottom = 26, cur = o.paths[o.paths.length - 1];
+  const lo = Math.log10(Math.min(...o.paths.flatMap(p => p[1])) * .92), hi = Math.log10(1.06);
+  const X = d => L + d / o.span * (W - L - R), Y = v => top + (1 - (Math.log10(v) - lo) / (hi - lo)) * (H - top - bottom);
+  let g = '';
+  [[1, 'Top'], [.5, '\u221250%'], [.25, '\u221275%'], [.15, '\u221285%']].filter(t => Math.log10(t[0]) > lo).forEach(([v, n]) => { g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${n}</text>`; });
+  [[0, 'Day of the top'], [365, '1 year'], [730, '2 years']].forEach(([d, n]) => { g += `<text x="${X(d)}" y="${H - 6}" text-anchor="${d ? 'middle' : 'start'}">${n}</text>`; });
+  const line = p => p[1].map((v, i) => (i ? 'L' : 'M') + X(i * o.step).toFixed(1) + ' ' + Y(v).toFixed(1)).join('');
+  o.paths.slice(0, -1).forEach(p => { const n = p[1].length - 1; g += `<path d="${line(p)}" fill="none" stroke="${COLOR.gray}" stroke-width="1.75" stroke-linejoin="round"/><text x="${X(n * o.step) + 5}" y="${Y(p[1][n]) + 4}">${p[0]}</text>`; });
+  o.lows.slice(0, -1).forEach(([, d, v]) => { g += `<circle cx="${X(d)}" cy="${Y(v)}" r="4" fill="${COLOR.gray}" stroke="#fff" stroke-width="2"/>`; });
+  const n = cur[1].length - 1, low = o.lows[o.lows.length - 1];
+  g += `<path d="${line(cur)}" fill="none" stroke="${COLOR.ink}" stroke-width="2.25" stroke-linejoin="round"/><circle cx="${X(low[1])}" cy="${Y(low[2])}" r="4.5" fill="${COLOR.low}" stroke="#fff" stroke-width="2"/>`;
+  g += `<circle cx="${X(n * o.step)}" cy="${Y(cur[1][n])}" r="5.5" fill="${COLOR.ink}" stroke="#fff" stroke-width="2"/><text class="now" x="${X(n * o.step) + 9}" y="${Y(cur[1][n]) - 8}">${cur[0]}</text>`;
+  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="BTC after each cycle top, as a share of the top, by days since the top">${g}<line class="cross" y1="${top}" y2="${H - bottom}" stroke="${COLOR.gray}" visibility="hidden"/></svg><div class="tip"></div>`;
+  const tip = $('.tip', el), cross = $('.cross', el);
+  const move = e => {
+    const d = Math.round((e.clientX - el.getBoundingClientRect().left - L) / (W - L - R) * o.span / o.step);
+    if (d < 0 || d * o.step > o.span) return;
+    const p = X(d * o.step);
+    cross.setAttribute('x1', p); cross.setAttribute('x2', p); cross.setAttribute('visibility', 'visible');
+    tip.innerHTML = `<b>Day ${d * o.step} after the top</b>` + [...o.paths].reverse().filter(q => q[1][d] != null).map(q => `${q[0]}: ${pct(q[1][d] - 1)}`).join('<br>');
+    tip.style.display = 'block';
+    const w = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(p + 12 + w > W ? p - w - 12 : p + 12, W - w)) + 'px';
+  };
+  el.onpointermove = el.onpointerdown = move;
+  el.onpointerleave = () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); };
+}
+const overlayLegend = o => `<div class="legend"><span><i style="background:${COLOR.ink}"></i>This cycle, top ${o.paths[o.paths.length - 1][0]}</span><span><i style="background:${COLOR.gray}"></i>Earlier cycles, by year of the top</span><span><i class="dot" style="background:${COLOR.low}"></i>Low so far</span><span><i class="dot" style="background:${COLOR.gray}"></i>Earlier lows</span></div>`;
 const splitLegend = () => `<div class="legend"><span><i style="background:${COLOR.ink}"></i>BTC</span><span><i class="band" style="background:${WASH.low}"></i>Majority says alive</span><span><i class="band" style="background:${WASH.high}"></i>Majority says dead</span><span><i class="mark" style="background:${COLOR.gray}"></i>Cycle top</span></div>`;
 const heatLegend = () => `<div class="legend"><span><i class="band" style="background:#fff;border:1px solid ${GRID}"></i>Usual or less</span><span><i class="band" style="background:#eceff2"></i>Too little data</span><span><i class="band" style="background:rgba(23,33,43,.5)"></i>Twice</span><span><i class="band" style="background:${COLOR.ink}"></i>Three times or more</span><span><i class="mark" style="background:${COLOR.low}"></i>Low</span><span><i class="mark" style="background:${COLOR.high}"></i>Top</span></div>`;
 const legend = o => '<div class="legend">' + [...o.series.map(s => ['', COLOR[s[1]], s[0]]), ...(o.mark_name ? [['mark', COLOR.gray, o.mark_name]] : []), ...(o.band_names || []).map(b => ['band', WASH[b[1]], b[0]]), ...(o.dot_names || []).map(b => ['dot', COLOR[b[1]], b[0]])]
@@ -178,9 +207,9 @@ async function fill(el, path, id) {
   let m;
   try { m = await load(path); } catch (e) { $('.body', el).innerHTML = '<p class="status">The chart did not load. Please reload the page.</p>'; return; }
   const c = m.chart, late = SUMMARY.late[id], b = $('.body', el), info = $('.info', el);
-  b.innerHTML = (c && c.ranges ? `<div class="mini">${[['2 years', 2], ['5 years', 5], ['All', 0]].map(([t, v]) => `<button data-r="${v}" aria-pressed="${!v}">${t}</button>`).join('')}</div>` : '') + (c ? '<div class="plot"></div>' + legend(c) : m.heat ? '<div class="plot"></div>' + heatLegend() : m.split ? '<div class="plot"></div>' + splitLegend() : table(m.table));
+  b.innerHTML = (c && c.ranges ? `<div class="mini">${[['2 years', 2], ['5 years', 5], ['All', 0]].map(([t, v]) => `<button data-r="${v}" aria-pressed="${!v}">${t}</button>`).join('')}</div>` : '') + (c ? '<div class="plot"></div>' + legend(c) : m.heat ? '<div class="plot"></div>' + heatLegend() : m.split ? '<div class="plot"></div>' + splitLegend() : m.overlay ? '<div class="plot"></div>' + overlayLegend(m.overlay) : table(m.table));
   info.innerHTML = `<p>${esc(m.question)}</p><dl>${m.facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="asof">Data to ${date(m.asof)}${late ? '. A source did not answer, this is the last good version' : ''}.</p>`;
-  if (m.heat || m.split) { const plot = $('.plot', b), fn = () => { if (plot.isConnected && plot.clientWidth) (m.heat ? heat(plot, m.heat) : split(plot, m.split)); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); return; }
+  if (m.heat || m.split || m.overlay) { const plot = $('.plot', b), fn = () => { if (plot.isConnected && plot.clientWidth) (m.heat ? heat(plot, m.heat) : m.split ? split(plot, m.split) : overlay(plot, m.overlay)); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); return; }
   if (!c) return;
   const redraw = draw($('.plot', b), c, 0);
   b.querySelectorAll('.mini button').forEach(q => q.onclick = () => { b.querySelectorAll('.mini button').forEach(x => x.setAttribute('aria-pressed', x === q)); redraw(+q.dataset.r); });

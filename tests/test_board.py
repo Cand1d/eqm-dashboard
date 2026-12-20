@@ -126,6 +126,27 @@ class Narratives(unittest.TestCase):
         self.assertTrue(pd.isna(t.loc['2016-06', 'lift_energy']))
 
 
+class Different(unittest.TestCase):
+    def test_verdicts_follow_the_ranges(self):
+        from board import different
+        px, h = synthetic('2026-12-17')
+        src = Sources({'BTC': px, 'heights': h, 'onchain': pd.DataFrame({'price': px, 'rc': px * 21e6 * .5, 'supply': 19e6})})
+        m = different.different(src, clock.Clock(px, h))
+        checks = {c['key']: c for c in m['state']['checks']}
+        self.assertEqual(sum(m['state']['count'].values()), len(checks))
+        for c in checks.values():                                    # inside the earlier range is never "different"
+            if c['lo'] <= c['now'] <= c['hi']:
+                self.assertEqual(c['verdict'], different.SAME)
+        self.assertEqual(checks['halving_to_top']['now'], 534)
+        self.assertEqual(checks['fall']['verdict'], different.BETTER)        # 66% down against 77% to 85%
+        self.assertFalse(m['state']['supercycle'])
+        paths = m['overlay']['paths']
+        self.assertEqual([p[0] for p in paths], ['2013', '2017', '2021', '2025'])
+        self.assertTrue(all(p[1][0] == 1.0 and max(p[1]) <= 1.0 for p in paths))
+        self.assertTrue(all(abs(min(p[1]) - low[2]) < .02 for p, low in zip(paths, m['overlay']['lows'])))
+        self.assertTrue(m['state']['status'] and len(m['facts']) == 4)
+
+
 class Band(unittest.TestCase):
     def test_average_and_days_follow_the_price(self):
         from board import band

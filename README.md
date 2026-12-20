@@ -10,7 +10,7 @@ Where Bitcoin stands in its cycle, rebuilt every day by GitHub Actions: https://
 | Path | What it holds |
 |---|---|
 | `board/sources.py` | all outside data, with fallbacks (`BOARD_FAIL=yahoo,fred` rehearses an outage) |
-| `board/valuation.py`, `band.py`, `path.py`, `clock.py`, `conditions.py`, `eqm.py` | the models; each returns question, facts and a chart or table |
+| `board/valuation.py`, `band.py`, `different.py`, `path.py`, `clock.py`, `conditions.py`, `eqm.py` | the models; each returns question, facts and a chart or table |
 | `board/verdict.py` | the answer at the top: Price-to-Volatility gives the zone, the 20-week average the direction |
 | `build.py` | puts the page together; a model that fails keeps its last published version and date |
 | `web/` | page, style and one chart component; a chart loads shortly before it scrolls into view |
