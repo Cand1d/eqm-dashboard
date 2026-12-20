@@ -158,7 +158,7 @@ function theses(el, o) {
 }
 /* ---------- the halving clock as a dial: one turn per cycle, the price winding outward ---------- */
 function dial(el, o) {
-  const W = Math.min(el.clientWidth, 480), cx = W / 2, cy = W / 2, Rm = W / 2 - 46, r0 = Rm * .1;
+  const W = Math.min(el.clientWidth, 480), Rm = W / 2 - 46, H = 2 * Rm + 48, cx = W / 2, cy = Rm + 24, r0 = Rm * .1;   // the labels need more room at the sides than above and below
   const lo = Math.log10(8), hi = Math.log10(Math.max(...o.path.map(p => p[2])) * 1.25), cur = Math.floor(o.path[o.path.length - 1][1]);
   const rad = v => r0 + (Math.log10(v) - lo) / (hi - lo) * (Rm - r0), P = (f, r) => [cx + r * Math.sin(2 * Math.PI * f), cy - r * Math.cos(2 * Math.PI * f)];
   const wedge = (a, b) => { const [x0, y0] = P(a, Rm), [x1, y1] = P(b, Rm), [x2, y2] = P(b, r0), [x3, y3] = P(a, r0); return `M${x0} ${y0}A${Rm} ${Rm} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${r0} ${r0} 0 0 0 ${x3} ${y3}Z`; };
@@ -179,7 +179,7 @@ function dial(el, o) {
   [[o.tops, 'high'], [o.lows, 'low']].forEach(([list, c]) => list.forEach(m => { const [x, y] = P(m.pos, rad(m.price)); g += `<circle cx="${x}" cy="${y}" r="5" fill="${COLOR[c]}" stroke="#fff" stroke-width="2"/>`; }));
   const [ex, ey] = P(o.path[n][1], Rm), [lx, ly] = P(o.path[n][1], Rm + 18);
   g += `<line x1="${pts[n][0]}" y1="${pts[n][1]}" x2="${ex}" y2="${ey}" stroke="${COLOR.ink}" stroke-dasharray="3 3"/><circle cx="${pts[n][0]}" cy="${pts[n][1]}" r="6" fill="${COLOR.ink}" stroke="#fff" stroke-width="2"/><text class="now" x="${lx}" y="${ly + 4}" text-anchor="${o.path[n][1] % 1 > .5 ? 'end' : 'start'}">Today</text>`;
-  el.innerHTML = `<svg height="${W}" viewBox="0 0 ${W} ${W}" style="max-width:${W}px;margin:0 auto" role="img" aria-label="BTC price wound around the halving cycle: the angle is the day in the cycle, the distance from the centre the price">${g}<circle class="pick" r="5" fill="none" stroke="${COLOR.ink}" stroke-width="1.5" visibility="hidden"/></svg><div class="tip"></div>`;
+  el.innerHTML = `<svg height="${H}" viewBox="0 0 ${W} ${H}" style="max-width:${W}px;margin:0 auto" role="img" aria-label="BTC price wound around the halving cycle: the angle is the day in the cycle, the distance from the centre the price">${g}<circle class="pick" r="5" fill="none" stroke="${COLOR.ink}" stroke-width="1.5" visibility="hidden"/></svg><div class="tip"></div>`;
   const tip = $('.tip', el), pick = $('.pick', el), svg = $('svg', el);
   const move = e => {
     const b = svg.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
@@ -220,10 +220,10 @@ async function fill(el, path, id) {
   b.innerHTML = (c && c.ranges ? `<div class="mini">${[['2 years', 2], ['5 years', 5], ['All', 0]].map(([t, v]) => `<button data-r="${v}" aria-pressed="${!v}">${t}</button>`).join('')}</div>` : '') + (c ? '<div class="plot"></div>' + legend(c) : m.heat ? '<div class="plot"></div>' + heatLegend() : m.theses ? '<div class="plot"></div>' + thesesLegend() : table(m.table));
   info.innerHTML = `<p>${esc(m.question)}</p><dl>${m.facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="asof">Data to ${date(m.asof)}${late ? '. A source did not answer, this is the last good version' : ''}.</p>`;
   if (m.dial) {                                                           // two views of the same clock: the dial first, the time line behind a button
-    const view = v => {
-      b.innerHTML = `<div class="mini">${[['Dial', 'dial'], ['Time line', 'line']].map(([t, k]) => `<button data-v="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div><div class="plot"></div>` + (v === 'dial' ? dialLegend() : legend(c));
-      const plot = $('.plot', b);
-      if (v === 'dial') { const fn = () => { if (plot.isConnected && plot.clientWidth) dial(plot, m.dial); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); } else draw(plot, c, 0);
+    const view = v => {                                                    // on a wide card the dial sits left, buttons and legend beside it; on a narrow one they stack
+      b.innerHTML = `<div class="beside"><div class="mini">${[['Dial', 'dial'], ['Time line', 'line']].map(([t, k]) => `<button data-v="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div><div class="plot"></div>${v === 'dial' ? dialLegend() : legend(c)}</div>`;
+      const plot = $('.plot', b), row = $('.beside', b);
+      if (v === 'dial') { const fn = () => { if (!plot.isConnected || !b.clientWidth) return; row.classList.toggle('wide', b.clientWidth >= 480); dial(plot, m.dial); }; draws = draws.filter(d => d.plot.isConnected && d.plot !== plot).concat({ plot, fn }); fn(); } else draw(plot, c, 0);
       b.querySelectorAll('.mini button').forEach(q => q.onclick = () => view(q.dataset.v));
     };
     view('dial'); return;
