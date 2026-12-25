@@ -4,7 +4,7 @@ clock on (BT0148). One clock in four views."""
 import numpy as np
 import pandas as pd
 
-from .common import GRAY, HIGH, INK, LOW, day, iso, month, pct, rows, sig
+from .common import GRAY, HIGH, INK, LOW, day, iso, month, pct, rows, sig, usd
 
 HALV = 210000
 DAYS, SLACK = 500, 0.10      # the rule: 500 days before and after a halving, +/- 10%
@@ -206,13 +206,14 @@ SHADES = [GRAY, 'gray2', 'gray3', 'gray4']
 
 def ahead_status(a):
     """How many cycles it rests on and that it is the past: both belong on the card itself, not behind the i."""
-    return (f"{a['cycles']} earlier cycles, recent ones weighted higher: on average {pct(a['avg'])} after 12 months, {pct(a['low'])} to {pct(a['high'])}; "
-            f"on the way as low as {pct(a['worst'])}. The past, not a forecast.")
+    at = lambda k: usd(a['price'] * (1 + a[k]))                    # every cycle carried over to today's price
+    return (f"{a['cycles']} earlier cycles, recent ones weighted higher: {at('avg')} after 12 months on average ({pct(a['avg'])}), range {at('low')} to {at('high')}; "
+            f"low on the way {at('worst')} ({pct(a['worst'])}). The past, not a forecast.")
 
 
 def ahead_model(c):
-    """What earlier cycles did from today's day of the halving clock on (BT0148). Every earlier cycle is set to 100 on
-    the day that sits where today sits on the dial, then followed for a year. The average is the mean of the log paths,
+    """What earlier cycles did from today's day of the halving clock on (BT0148). Every earlier cycle is set to today's
+    price on the day that sits where today sits on the dial, then followed for a year. The average is the mean of the log paths,
     the latest cycle counting 1 and each one before it half as much. A cycle's outcome hangs on its exact start day (2011:
     -28% to +55% after a year within one week), so each path is the mean over the seven start days around its day.
     An average of the past, not a forecast."""
@@ -233,27 +234,28 @@ def ahead_model(c):
     avg, lo, hi = w @ fwd, fwd.min(0), fwd.max(0)
     own = lp.reindex(now + pd.to_timedelta(span, unit='D')).values - lp[now]
     keep = [i for i, t in enumerate(span) if t % 7 == 0 or t == AHEAD]
-    ix = lambda v: None if not np.isfinite(v) else sig(100 * np.exp(v))
-    seen = 100 * np.exp(np.concatenate([path[np.isfinite(path)], own[np.isfinite(own)]]))
+    p0 = float(px.iloc[-1])
+    ix = lambda v: None if not np.isfinite(v) else sig(p0 * np.exp(v))    # in dollars, from today's price
+    seen = p0 * np.exp(np.concatenate([path[np.isfinite(path)], own[np.isfinite(own)]]))
     date = lambda t: iso(now + pd.Timedelta(days=int(t)))
     names = [f"From {month(d)}" for _, d in days]
     state = {'cycles': len(days), 'days': [iso(d) for _, d in days], 'weights': [float(x) for x in w], 'after': after, 'before': before,
              'avg': float(np.expm1(avg[-1])), 'low': float(np.expm1(lo[-1])), 'high': float(np.expm1(hi[-1])), 'worst': float(np.expm1(fwd.min())),
              'higher': int((fwd[:, -1] > 0).sum()), 'price': float(px.iloc[-1])}
     where = f"day {after} after the halving" if after <= DAYS * (1 + SLACK) else f"{before} days before the next halving"
-    mid = lambda t: f"{pct(float(np.expm1(avg[t])))} ({pct(float(np.expm1(lo[t])))} to {pct(float(np.expm1(hi[t])))})"
+    mid = lambda t: f"{usd(p0 * np.exp(avg[t]))} ({pct(float(np.expm1(avg[t])))}), range {usd(p0 * np.exp(lo[t]))} to {usd(p0 * np.exp(hi[t]))}"
     return {'title': 'Earlier cycles from here', 'asof': iso(now), 'state': state,
             'question': 'What did BTC do in earlier cycles over the year after this day of the halving clock?',
             'facts': [['Today', f"BTC is {where}. The same day in earlier cycles: {', '.join(day(d) for _, d in days)}."],
-                      ['What followed', f"Weighted average and range of the cycles: after 3 months {mid(91)}, after 6 months {mid(182)}, after 12 months {mid(AHEAD)}. "
-                                        f"{state['higher']} of {len(days)} cycles stood higher after 12 months; on the way the deepest fall was {pct(state['worst'])}."],
-                      ['How it is built', f"Every cycle is set to 100 on its day, taken as the mean over the seven start days around it. The average is the mean of the log paths; the latest cycle counts 1, each one before it half as much "
+                      ['What followed', f"Carried over to today's {usd(p0)}. After 3 months {mid(91)}. After 6 months {mid(182)}. After 12 months {mid(AHEAD)}. "
+                                        f"{state['higher']} of {len(days)} cycles stood higher after 12 months; the deepest fall on the way was {pct(state['worst'])}, which would be {usd(p0 * (1 + state['worst']))}."],
+                      ['How it is built', f"Every cycle is set to today's price on its day, taken as the mean over the seven start days around it. The average is the mean of the log paths; the latest cycle counts 1, each one before it half as much "
                                           f"({', '.join(f'{x:.0%}' for x in w)})."],
                       ['Own test', 'Built the same way on 413 earlier days since 2018, the average had the direction right on 80% of them but ran too high: what came was about 40% less. '
                                    'Its typical 12-month error was as large as assuming no change. On this day of the clock, the three earlier cycles each ended above the average of those before them (BT0148).'],
                       ['Good to know', f"{len(days)} cycles are few, and the oldest ran in a far smaller market. An average of the past, not a forecast."]],
-            'chart': {'log': True, 'unit': 'pts', 'line': 100, 'ticks': [v for v in (12.5, 25, 50, 100, 200, 400, 800, 1600) if seen.min() * .9 <= v <= seen.max() * 1.15],
-                      'series': [['BTC, today = 100', INK], ['Weighted average of earlier cycles', 'wave', 2.5]] + [[n, SHADES[min(i, len(SHADES) - 1)], 1.25] for i, n in enumerate(names)],
+            'chart': {'log': True, 'unit': 'usd', 'line': sig(p0), 'ticks': [m * 10 ** e for e in range(9) for m in (1, 2, 5) if seen.min() * .9 <= m * 10 ** e <= seen.max() * 1.15],
+                      'series': [['BTC', INK], ['Weighted average of earlier cycles', 'wave', 2.5]] + [[n, SHADES[min(i, len(SHADES) - 1)], 1.25] for i, n in enumerate(names)],
                       'rows': [[date(span[i]), ix(own[i]) if span[i] <= 0 else None, ix(avg[i - RUN_IN]) if span[i] >= 0 else None] + [ix(p[i]) for p in path] for i in keep],
                       'span': [[date(span[i]), ix(lo[i - RUN_IN]), ix(hi[i - RUN_IN])] for i in keep if span[i] >= 0],
                       'band_names': [['Range of the cycles', 'gray']]}}

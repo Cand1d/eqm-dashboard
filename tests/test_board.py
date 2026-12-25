@@ -161,14 +161,16 @@ class Ahead(unittest.TestCase):
         self.assertLessEqual(s['before'], 550)                             # close to the next halving the day counts back from it
         self.assertEqual(s['days'], [iso(h - pd.Timedelta(days=s['before'])) for h in reversed(c.halvings[:4])])
         today = next(r for r in rows if r[0] == m['asof'])
-        self.assertEqual(today[1:], [100.0] * len(series))                 # every line starts at 100 today
+        p0 = float(f"{s['price']:.4g}")
+        self.assertEqual(today[1:], [p0] * len(series))                    # every line starts at today's price
+        self.assertEqual((m['chart']['unit'], m['chart']['line']), ('usd', p0))
         last = rows[-1]
         self.assertEqual(last[0], iso(c.now + pd.Timedelta(days=365)))
         self.assertIsNone(last[1])                                         # BTC itself is not drawn into the future
-        self.assertAlmostEqual(np.log(last[2] / 100), sum(w * np.log(v / 100) for w, v in zip(s['weights'], last[3:])), places=3)
+        self.assertAlmostEqual(np.log(last[2] / p0), sum(w * np.log(v / p0) for w, v in zip(s['weights'], last[3:])), places=3)
         lo, hi = m['chart']['span'][-1][1:]
         self.assertEqual((lo, hi), (min(last[3:]), max(last[3:])))
-        self.assertAlmostEqual(s['avg'], last[2] / 100 - 1, places=2)
+        self.assertAlmostEqual(s['avg'], last[2] / p0 - 1, places=2)
         self.assertLessEqual(s['worst'], s['low'])
 
     def test_after_a_halving_the_day_counts_forward(self):
@@ -182,6 +184,7 @@ class Ahead(unittest.TestCase):
         m = clock.ahead_model(clock.Clock(*synthetic('2026-12-17')))
         st = clock.ahead_status(m['state'])
         self.assertTrue(st.startswith('4 earlier cycles'))
+        self.assertRegex(st, r': \$[\d,]+ after 12 months on average \([+\u2212]\d+%\), range \$[\d,]+ to \$[\d,]+; low on the way \$[\d,]+ \(\u2212\d+%\)\.')
         self.assertTrue(st.endswith('The past, not a forecast.'))
         self.assertIn('not a forecast', dict(m['facts'])['Good to know'])
         self.assertIn('ahead', [k for k, _ in build.CARDS])
