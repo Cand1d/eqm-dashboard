@@ -29,8 +29,8 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 LIVE = os.environ.get('BOARD_URL', 'https://cand1d.github.io/eqm-dashboard/')
 # the charts on the page, in this order, then the smaller views behind buttons
 CARDS = [('path', 'Power-law wave and line of cycle lows'), ('p2v', 'Volatility-adjusted price'),
-         ('windows', 'Halving clock'), ('ahead', 'What did earlier cycles do from here?'),
-         ('conditions', 'Financial conditions'), ('belief', 'Is this time different?'),
+         ('windows', 'Halving clock'), ('conditions', 'Financial conditions'),
+         ('ahead', 'What did earlier cycles do from here?'), ('ahead4', 'And over the full four years?'), ('belief', 'Is this time different?'),
          ('band', '100-week band'), ('narratives', 'Narratives')]
 MORE = [('floor', 'Realized floor'), ('eqm', 'EQM risk'), ('years', 'Years'), ('rule', 'Holding rule'), ('forecasts', 'Forecast log')]
 LATE = {'conditions': 14, 'floor': 4, 'path': 4, 'narratives': 75, 'belief': 120}      # days a model may trail the price before the page says so
@@ -92,6 +92,7 @@ def models(src):
     add('forecasts', lambda: path.forecast_log(ck()))
     add('windows', lambda: clock.windows_model(ck()))
     add('ahead', lambda: clock.ahead_model(ck()))
+    add('ahead4', lambda: clock.ahead4_model(ck()))
     add('years', lambda: clock.years_model(ck()))
     add('rule', lambda: clock.rule_model(ck()))
     add('conditions', lambda: conditions.conditions_model(src, turns))
@@ -129,7 +130,7 @@ def summary(m, kept):
     near = lambda v, name: f'at the {name}' if abs(v) < 0.005 else f'{off(v)} the {name}'
     status = {'path': f"{near(ps['vs_wave'], 'wave')}, {near(ps['vs_line'], 'low line')}",
               'p2v': f'{cheap}, {r:.1f} of 100',
-              'ahead': clock.ahead_status(m['ahead']['state']),
+              'ahead': clock.ahead_status(m['ahead']['state']), 'ahead4': clock.ahead4_status(m['ahead4']['state']),
               'windows': f"{nx.capitalize()} window " + (f"open until {month(w['state'][nx][1])}" if op else f"from {month(w['state'][nx][0])}"),
               'belief': 'On X {same} say as before, {different} say different: {better} better, {worse} worse'.format(**m['belief']['state']),
               'narratives': f"Strongest now: {m['narratives']['state']['top_name'].lower()}, {m['narratives']['state']['lift']:.1f} times usual",

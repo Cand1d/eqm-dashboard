@@ -63,12 +63,12 @@ function chart(el, o, range, small) {
     ticks = [];
     for (let e = -3; e < 8; e++) for (const m of steps) if (m * 10 ** e >= lo && m * 10 ** e <= hi) ticks.push(m * 10 ** e);
   }
-  const label = v => pts ? num(v) : v === 0 ? '$0' : '$' + num(v, v < 1 ? (v < .1 ? 2 : 1) : v < 10 && v % 1 ? 1 : 0);
+  const label = v => pts ? num(v) : v === 0 ? '$0' : v >= 1e6 ? '$' + num(v / 1e6, v % 1e6 ? 1 : 0) + 'M' : '$' + num(v, v < 1 ? (v < .1 ? 2 : 1) : v < 10 && v % 1 ? 1 : 0);
   let g = '';
   (o.bands || []).forEach(([a, b, c]) => { if (T(b) > x0 && T(a) < x1) { const p = X(T(a) < x0 ? from : a); g += `<rect x="${p}" y="${top}" width="${Math.max(2, Math.min(X(b), W - R) - p)}" height="${H - top - bottom}" fill="${WASH[c]}"/>`; } });
   if (o.span) g += `<path d="${o.span.map((r, i) => (i ? 'L' : 'M') + X(r[0]).toFixed(1) + ' ' + Y(r[2]).toFixed(1)).join('')}${[...o.span].reverse().map(r => 'L' + X(r[0]).toFixed(1) + ' ' + Y(r[1]).toFixed(1)).join('')}Z" fill="${WASH.gray}"/>`;   // the range between a lowest and a highest path
   ticks.forEach(v => { g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${label(v)}</text>`; });
-  const years = (x1 - x0) / 31557600000, step = W < 560 ? (years > 9 ? 4 : years > 4 ? 2 : 1) : years > 12 ? 2 : 1;
+  const years = (x1 - x0) / 31557600000, step = W < 560 ? (years > 9 ? 4 : years > 5 ? 2 : 1) : years > 12 ? 2 : 1;
   if (years < 1.6) {                                                                 // a short window gets a mark every quarter
     for (let d = new Date(Date.UTC(new Date(x0).getUTCFullYear(), new Date(x0).getUTCMonth() + 1, 1)); d <= x1; d.setUTCMonth(d.getUTCMonth() + 1)) {
       const m = d.getUTCMonth(), p = X(d.toISOString().slice(0, 10));

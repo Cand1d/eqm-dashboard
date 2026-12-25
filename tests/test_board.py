@@ -187,7 +187,37 @@ class Ahead(unittest.TestCase):
         self.assertRegex(st, r': \$[\d,]+ after 12 months on average \([+\u2212]\d+%\), range \$[\d,]+ to \$[\d,]+; low on the way \$[\d,]+ \(\u2212\d+%\)\.')
         self.assertTrue(st.endswith('The past, not a forecast.'))
         self.assertIn('not a forecast', dict(m['facts'])['Good to know'])
-        self.assertIn('ahead', [k for k, _ in build.CARDS])
+        names = [k for k, _ in build.CARDS]
+        self.assertEqual(names.index('ahead4'), names.index('ahead') + 1)   # the two charts stand side by side
+
+    def test_four_years_are_one_turn_of_the_dial(self):
+        c = clock.Clock(*synthetic('2026-12-17'))
+        m = clock.ahead4_model(c)
+        s, ch = m['state'], m['chart']
+        end, gap = pd.Timestamp(s['end_date']), pd.Timedelta(days=3)
+        self.assertTrue(1440 <= (end - c.now).days <= 1470)
+        self.assertLessEqual(clock.same_day(c, end, 1), c.now - gap)                          # the latest earlier cycle ends today
+        self.assertGreater(clock.same_day(c, end + pd.Timedelta(days=1), 1), c.now - gap)
+        nxt = next(h for h in c.halvings if h > c.now)
+        self.assertEqual(ch['marks'], [iso(nxt)])
+        self.assertEqual([clock.same_day(c, nxt, n) for n in (1, 2, 3)], list(reversed(c.halvings[1:4])))   # every halving on the same day of the chart
+        year = clock.ahead_model(c)['chart']['rows']
+        four = {r[0]: r for r in ch['rows']}
+        self.assertTrue(all(four[r[0]] == r for r in year[:-1]))                              # its first year is the 12-month card
+        self.assertEqual(ch['rows'][-1][0], s['end_date'])
+        self.assertTrue(s['top'] >= s['end'] and s['top_date'] <= s['dip_date'] <= s['end_date'])
+
+    def test_four_years_say_how_thin_they_are(self):
+        m = clock.ahead4_model(clock.Clock(*synthetic('2026-12-17')))
+        s, last = m['state'], m['chart']['rows'][-1]
+        self.assertEqual((s['cycles'], len(s['over_top']), len(s['over_end'])), (4, 3, 3))
+        p0 = float(f"{s['price']:.4g}")
+        said = sum(w * np.log(v / p0) for w, v in zip((4 / 7, 2 / 7, 1 / 7), last[4:]))       # the three older cycles on the latest one
+        self.assertAlmostEqual(np.log(s['over_end'][0]), said - np.log(last[3] / p0), places=2)
+        st = clock.ahead4_status(s)
+        self.assertRegex(st, r': average highest at \$[\d,]+ in \w{3} \d{4} \([+\u2212]\d+%\), \$[\d,]+ at the end in \w{3} \d{4} \([+\u2212]\d+%\)\. Such averages ran [\d.]+ to [\d.]+ times too high before\.')
+        self.assertTrue(st.startswith('4 earlier cycles') and st.endswith('The past, not a forecast.'))
+        self.assertIn('Only 4 cycles', dict(m['facts'])['Own test'])
 
 
 class Band(unittest.TestCase):
