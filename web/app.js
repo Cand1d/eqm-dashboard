@@ -2,8 +2,8 @@
 /* One page, one chart component. Every model arrives as a small JSON file when its chart scrolls into view:
    {title, asof, question, facts: [[label, text]], chart | table}. A new model needs no code here. */
 const $ = (q, el = document) => el.querySelector(q), T = s => Date.parse(s + 'T00:00:00Z');
-const COLOR = { ink: '#17212b', low: '#257de0', high: '#f47230', gray: '#98a4af', wave: '#b5820a' };
-const WASH = { low: '#cfe3fa', high: '#fbd9c5' }, GRID = '#e4e8ec', MUTE = '#5d6b78';
+const COLOR = { ink: '#17212b', low: '#257de0', high: '#f47230', gray: '#98a4af', gray2: '#aab4be', gray3: '#bcc5cd', gray4: '#cbd2d9', wave: '#b5820a' };
+const WASH = { low: '#cfe3fa', high: '#fbd9c5', gray: '#f1f3f5' }, GRID = '#e4e8ec', MUTE = '#5d6b78';
 const MON = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const date = s => { const d = new Date(T(s)); return `${MON[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`; };
 const month = s => { const d = new Date(T(s)); return `${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
@@ -63,11 +63,12 @@ function chart(el, o, range, small) {
     ticks = [];
     for (let e = -3; e < 8; e++) for (const m of steps) if (m * 10 ** e >= lo && m * 10 ** e <= hi) ticks.push(m * 10 ** e);
   }
-  const label = v => pts ? num(v) : v === 0 ? '$0' : '$' + num(v, v < 1 ? (v < .1 ? 2 : 1) : v < 10 && v % 1 ? 1 : 0);
+  const label = v => pts ? num(v) : v === 0 ? '$0' : v >= 1e6 ? '$' + num(v / 1e6, v % 1e6 ? 1 : 0) + 'M' : '$' + num(v, v < 1 ? (v < .1 ? 2 : 1) : v < 10 && v % 1 ? 1 : 0);
   let g = '';
   (o.bands || []).forEach(([a, b, c]) => { if (T(b) > x0 && T(a) < x1) { const p = X(T(a) < x0 ? from : a); g += `<rect x="${p}" y="${top}" width="${Math.max(2, Math.min(X(b), W - R) - p)}" height="${H - top - bottom}" fill="${WASH[c]}"/>`; } });
+  if (o.span) g += `<path d="${o.span.map((r, i) => (i ? 'L' : 'M') + X(r[0]).toFixed(1) + ' ' + Y(r[2]).toFixed(1)).join('')}${[...o.span].reverse().map(r => 'L' + X(r[0]).toFixed(1) + ' ' + Y(r[1]).toFixed(1)).join('')}Z" fill="${WASH.gray}"/>`;   // the range between a lowest and a highest path
   ticks.forEach(v => { g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${label(v)}</text>`; });
-  const years = (x1 - x0) / 31557600000, step = W < 560 ? (years > 9 ? 4 : years > 4 ? 2 : 1) : years > 12 ? 2 : 1;
+  const years = (x1 - x0) / 31557600000, step = W < 560 ? (years > 9 ? 4 : years > 5 ? 2 : 1) : years > 12 ? 2 : 1;
   for (let y = new Date(x0).getUTCFullYear() + 1; y <= new Date(x1).getUTCFullYear(); y++) {
     const p = X(y + '-01-01');
     if (y % step === 0 && p < W - R - 12) g += `<text x="${p}" y="${H - 6}" text-anchor="middle">${y}</text><line x1="${p}" x2="${p}" y1="${H - bottom}" y2="${H - bottom + 4}" stroke="${COLOR.gray}"/>`;
@@ -77,7 +78,7 @@ function chart(el, o, range, small) {
   for (let i = series.length; i > 0; i--) {                                          // the price goes on top
     let d = '', pen = false;
     rows.forEach(r => { if (r[i] == null) return; d += (pen ? 'L' : 'M') + X(r[0]).toFixed(1) + ' ' + Y(r[i]).toFixed(1); pen = true; });
-    g += `<path d="${d}" fill="none" stroke="${COLOR[o.series[i - 1][1]]}" stroke-width="${i === 1 ? 2 : 1.75}" stroke-linejoin="round"/>`;
+    g += `<path d="${d}" fill="none" stroke="${COLOR[o.series[i - 1][1]]}" stroke-width="${o.series[i - 1][2] || (i === 1 ? 2 : 1.75)}" stroke-linejoin="round"/>`;
   }
   (o.dots || []).forEach(([x, y, c]) => { if (T(x) >= x0 && T(x) <= x1) g += `<circle cx="${X(x)}" cy="${Y(y)}" r="5" fill="${COLOR[c]}" stroke="#fff" stroke-width="2"/>`; });
   const now = [...rows].reverse().find(r => r[1] != null);
