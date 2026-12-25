@@ -69,12 +69,7 @@ function chart(el, o, range, small) {
   if (o.span) g += `<path d="${o.span.map((r, i) => (i ? 'L' : 'M') + X(r[0]).toFixed(1) + ' ' + Y(r[2]).toFixed(1)).join('')}${[...o.span].reverse().map(r => 'L' + X(r[0]).toFixed(1) + ' ' + Y(r[1]).toFixed(1)).join('')}Z" fill="${WASH.gray}"/>`;   // the range between a lowest and a highest path
   ticks.forEach(v => { g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${label(v)}</text>`; });
   const years = (x1 - x0) / 31557600000, step = W < 560 ? (years > 9 ? 4 : years > 5 ? 2 : 1) : years > 12 ? 2 : 1;
-  if (years < 1.6) {                                                                 // a short window gets a mark every quarter
-    for (let d = new Date(Date.UTC(new Date(x0).getUTCFullYear(), new Date(x0).getUTCMonth() + 1, 1)); d <= x1; d.setUTCMonth(d.getUTCMonth() + 1)) {
-      const m = d.getUTCMonth(), p = X(d.toISOString().slice(0, 10));
-      if (m % 3 === 0 && p > L + 16 && p < W - R - 16) g += `<text x="${p}" y="${H - 6}" text-anchor="middle">${MON[m]}${m ? '' : ' ' + d.getUTCFullYear()}</text><line x1="${p}" x2="${p}" y1="${H - bottom}" y2="${H - bottom + 4}" stroke="${COLOR.gray}"/>`;
-    }
-  } else for (let y = new Date(x0).getUTCFullYear() + 1; y <= new Date(x1).getUTCFullYear(); y++) {
+  for (let y = new Date(x0).getUTCFullYear() + 1; y <= new Date(x1).getUTCFullYear(); y++) {
     const p = X(y + '-01-01');
     if (y % step === 0 && p < W - R - 12) g += `<text x="${p}" y="${H - 6}" text-anchor="middle">${y}</text><line x1="${p}" x2="${p}" y1="${H - bottom}" y2="${H - bottom + 4}" stroke="${COLOR.gray}"/>`;
   }

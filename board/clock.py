@@ -199,7 +199,7 @@ def rule_model(c):
 
 
 GENESIS = pd.Timestamp('2009-01-03')      # the cycle before the first halving starts here
-AHEAD, RUN_IN = 365, 84                   # days drawn after and before today on the 12-month card
+RUN_IN = 84                               # days drawn before today
 BLUR = 3                                  # the day is known to about a week (the next halving is an estimate): 7-day mean of the log price
 SHADES = [GRAY, 'gray2', 'gray3', 'gray4']
 
@@ -267,35 +267,8 @@ def earlier_facts(c, e):
 
 
 def ahead_status(a):
-    """How many cycles it rests on and that it is the past: both belong on the card itself, not behind the i."""
-    at = lambda k: usd(a['price'] * (1 + a[k]))                    # every cycle carried over to today's price
-    return (f"{a['cycles']} earlier cycles, recent ones weighted higher: {at('avg')} after 12 months on average ({pct(a['avg'])}), range {at('low')} to {at('high')}; "
-            f"low on the way {at('worst')} ({pct(a['worst'])}). The past, not a forecast.")
-
-
-def ahead_model(c):
-    """The next 12 months of the earlier cycles."""
-    e = earlier(c, c.px.index[-1] + pd.Timedelta(days=AHEAD))
-    p0, avg, lo, hi, fwd, n = e['p0'], e['avg'], e['lo'], e['hi'], e['fwd'], len(e['days'])
-    state = {'cycles': n, 'days': [iso(d) for d in e['days']], 'weights': [float(x) for x in e['w']], 'after': e['after'], 'before': e['before'],
-             'avg': float(np.expm1(avg[-1])), 'low': float(np.expm1(lo[-1])), 'high': float(np.expm1(hi[-1])), 'worst': float(np.expm1(fwd.min())),
-             'higher': int((fwd[:, -1] > 0).sum()), 'price': p0}
-    mid = lambda t: f"{usd(p0 * np.exp(avg[t]))} ({pct(float(np.expm1(avg[t])))}), range {usd(p0 * np.exp(lo[t]))} to {usd(p0 * np.exp(hi[t]))}"
-    today, built = earlier_facts(c, e)
-    return {'title': 'Earlier cycles from here', 'asof': iso(e['now']), 'state': state,
-            'question': 'What did BTC do in earlier cycles over the year after this day of the halving clock?',
-            'facts': [today,
-                      ['What followed', f"Carried over to today's {usd(p0)}. After 3 months {mid(91)}. After 6 months {mid(182)}. After 12 months {mid(-1)}. "
-                                        f"{state['higher']} of {n} cycles stood higher after 12 months; the deepest fall on the way was {pct(state['worst'])}, which would be {usd(p0 * (1 + state['worst']))}."],
-                      built,
-                      ['Own test', 'Built the same way on 413 earlier days since 2018, the average had the direction right on 80% of them but ran too high: what came was about 40% less. '
-                                   'Its typical 12-month error was as large as assuming no change. On this day of the clock, the three earlier cycles each ended above the average of those before them (BT0148).'],
-                      ['Good to know', f"{n} cycles are few, and the oldest ran in a far smaller market. An average of the past, not a forecast."]],
-            'chart': earlier_chart(e)}
-
-
-def ahead4_status(a):
-    """The top and the end of the four-year average in dollars, and how far such an average has run too high."""
+    """How many cycles it rests on, the top and the end of the average in dollars, how far such an average has run too high,
+    and that it is the past: all of it belongs on the card itself, not behind the i."""
     at = lambda k: usd(a['price'] * (1 + a[k]))
     over = a['over_top'] + a['over_end']
     wide = f" Such averages ran {min(over):.1f} to {max(over):.1f} times too high before." if over else ''
@@ -303,8 +276,8 @@ def ahead4_status(a):
             f"{at('end')} at the end in {month(a['end_date'])} ({pct(a['end'])}).{wide} The past, not a forecast.")
 
 
-def ahead4_model(c):
-    """The full four years: one turn of the dial, from today to the same day of the next cycle. The latest earlier cycle
+def ahead_model(c):
+    """What earlier cycles did over the four years from today's day of the clock: one turn of the dial, from today to the same day of the next cycle. The latest earlier cycle
     ends today, so the turn stops the few days short that the seven-day mean needs."""
     now = c.px.index[-1]
     turn, _, _ = dial_position(c, now)
@@ -325,25 +298,27 @@ def ahead4_model(c):
         over_end.append(float(np.exp(said[-1] - fwd[i][-1])))
     tops = [float(np.exp(p.max())) for p in fwd]
     ends = [float(np.exp(p[-1])) for p in fwd]
-    state = {'cycles': n, 'days': [iso(d) for d in e['days']], 'weights': [float(x) for x in e['w']], 'price': p0,
+    state = {'cycles': n, 'days': [iso(d) for d in e['days']], 'weights': [float(x) for x in e['w']], 'price': p0, 'after': e['after'], 'before': e['before'],
              'top': float(np.expm1(avg[top])), 'top_date': iso(fdates[top]), 'top_low': float(np.expm1(lo[top])), 'top_high': float(np.expm1(hi[top])),
              'dip': float(np.expm1(avg[dip])), 'dip_date': iso(fdates[dip]),
              'end': float(np.expm1(avg[-1])), 'end_date': iso(fdates[-1]), 'end_low': float(np.expm1(lo[-1])), 'end_high': float(np.expm1(hi[-1])),
              'tops': tops, 'ends': ends, 'over_top': over_top, 'over_end': over_end}
     at = lambda v: usd(p0 * np.exp(v))
+    halvings = [h for h in c.halvings if now < h < end]
     times = lambda xs: ', '.join(f'{x:.1f}' for x in xs[:-1]) + (' and ' if len(xs) > 1 else '') + f'{xs[-1]:.1f}'
     each = '; '.join(f"from {month(d)} {a:.0f} times at its top and {b:.1f} at the end" for d, a, b in zip(e['days'], tops, ends))
     today, built = earlier_facts(c, e)
+    mid = lambda t: f"{at(avg[t])} ({pct(float(np.expm1(avg[t])))}), range {at(lo[t])} to {at(hi[t])}"
+    first = f"After 12 months {mid(365)}. " + ''.join(f"At the halving in {month(h)} {mid((h - now).days)}. " for h in halvings[:1])
     thin = (f"Only {n} cycles ran these four years, and the latest of them ends today. The one check this allows has {n - 1} cases: the average of the cycles before each "
             f"ran {times(over_top[::-1])} times too high at the top and {times(over_end[::-1])} times at the end, because each cycle gained less than the one before it. "
             'Built the same way on 257 earlier days since 2018, it was too high at the top and at the end every time, typically 4 to 8 times at the top. '
             'The timing held up better than the height: in the median the top of the average came within about two weeks of the real one (BT0148).'
             if n > 1 else 'One earlier cycle only: there is nothing to check this against.')
-    halvings = [h for h in c.halvings if now < h < end]
     return {'title': 'Earlier cycles, four years', 'asof': iso(now), 'state': state,
             'question': 'What did BTC do in earlier cycles over the four years after this day of the halving clock?',
             'facts': [today,
-                      ['What followed', f"Carried over to today's {usd(p0)}. The average is highest at {at(avg[top])} in {month(fdates[top])} ({pct(state['top'])}), where the cycles range from {at(lo[top])} to {at(hi[top])}. "
+                      ['What followed', f"Carried over to today's {usd(p0)}. {first}The average is highest at {at(avg[top])} in {month(fdates[top])} ({pct(state['top'])}), where the cycles range from {at(lo[top])} to {at(hi[top])}. "
                                         f"It ends at {at(avg[-1])} in {month(fdates[-1])} ({pct(state['end'])}), range {at(lo[-1])} to {at(hi[-1])}. Each cycle against its own start: {each}."],
                       [built[0], built[1] + ' Beyond 550 days from a halving the cycles are laid over each other by the halving clock, so every halving falls on the same day of the chart.'],
                       ['Own test', thin],
