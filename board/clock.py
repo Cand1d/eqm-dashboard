@@ -1,9 +1,10 @@
 """Halving clock: lows about 500 days before a halving, tops about 500 days after it, each give or take 10% (BT0132),
-and the same clock as calendar years (BT0121) and as a holding rule. One clock in three views."""
+the same clock as calendar years (BT0121) and as a holding rule, and what earlier cycles did from today's day of the
+clock on (BT0148). One clock in four views."""
 import numpy as np
 import pandas as pd
 
-from .common import HIGH, INK, LOW, day, iso, month, pct, rows, sig
+from .common import GRAY, HIGH, INK, LOW, day, iso, month, pct, rows, sig
 
 HALV = 210000
 DAYS, SLACK = 500, 0.10      # the rule: 500 days before and after a halving, +/- 10%
@@ -97,6 +98,14 @@ def dial_position(c, d):
     return k + 1 + f, after, length - after
 
 
+def dial_day(f, start, end):
+    """dial_position read backwards: the day of the cycle from start to end that sits at share f of the turn."""
+    edge, length = DAYS * (1 + SLACK), (end - start).days
+    a, b = edge / YEARS4, 1 - edge / YEARS4
+    after = f * YEARS4 if f <= a else length - (1 - f) * YEARS4 if f >= b else edge + (f - a) / (b - a) * (length - 2 * edge)
+    return start + pd.Timedelta(days=round(after))
+
+
 def dial(c):
     """The price wound around the halving cycle: angle from dial_position, distance from the centre the price."""
     days = [d for d in pd.date_range(c.halvings[0], c.now, freq='7D')] + [c.now]
@@ -187,3 +196,64 @@ def rule_model(c):
                       ['Own test', f"Since 2011 {ratio:.0f} times the result of always holding. With 450 or 550 days the lead is similar, but the rule was set knowing these cycles (BT0132)."]],
             'chart': {'log': True, 'unit': 'usd', 'to': iso(shown[-1][1] + pd.Timedelta(days=60)), 'series': [['Always holding', INK], ['Only in the window', LOW]],
                       'rows': rows(keep, hold, rule), 'bands': [[iso(a), iso(b), LOW] for a, b in shown], 'band_names': [['Holding window', LOW]]}}
+
+
+GENESIS = pd.Timestamp('2009-01-03')      # the cycle before the first halving starts here
+AHEAD, RUN_IN = 365, 90                   # days drawn after and before today
+BLUR = 3                                  # the day is known to about a week (the next halving is an estimate): mean over the 7 start days around it
+SHADES = [GRAY, 'gray2', 'gray3', 'gray4']
+
+
+def ahead_status(a):
+    """How many cycles it rests on and that it is the past: both belong on the card itself, not behind the i."""
+    return (f"{a['cycles']} earlier cycles, recent ones weighted higher: on average {pct(a['avg'])} after 12 months, {pct(a['low'])} to {pct(a['high'])}; "
+            f"on the way as low as {pct(a['worst'])}. The past, not a forecast.")
+
+
+def ahead_model(c):
+    """What earlier cycles did from today's day of the halving clock on (BT0148). Every earlier cycle is set to 100 on
+    the day that sits where today sits on the dial, then followed for a year. The average is the mean of the log paths,
+    the latest cycle counting 1 and each one before it half as much. A cycle's outcome hangs on its exact start day (2011:
+    -28% to +55% after a year within one week), so each path is the mean over the seven start days around its day.
+    An average of the past, not a forecast."""
+    px = c.px.reindex(pd.date_range(c.px.index[0], c.px.index[-1], freq='D')).ffill()
+    lp, now = np.log(px), px.index[-1]
+    turn, after, before = dial_position(c, now)
+    k, starts = int(turn) - 1, [GENESIS] + list(c.halvings)
+    days = [(n, dial_day(turn % 1, starts[k + 1 - n], starts[k + 2 - n])) for n in range(1, k + 2)]
+    days = [(n, d) for n, d in days if d - pd.Timedelta(days=BLUR) >= px.index[0] and d + pd.Timedelta(days=AHEAD + BLUR) <= now]
+    if not days:
+        raise RuntimeError('no earlier cycle with a full year after this day')
+    w = np.array([0.5 ** (n - 1) for n, _ in days])
+    w = w / w.sum()
+    span = np.arange(-RUN_IN, AHEAD + 1)
+    path = np.array([np.mean([lp.reindex(d + pd.to_timedelta(span + s, unit='D')).values - lp[d + pd.Timedelta(days=s)] for s in range(-BLUR, BLUR + 1)], axis=0)
+                     for _, d in days])                              # one row per cycle
+    fwd = path[:, RUN_IN:]
+    avg, lo, hi = w @ fwd, fwd.min(0), fwd.max(0)
+    own = lp.reindex(now + pd.to_timedelta(span, unit='D')).values - lp[now]
+    keep = [i for i, t in enumerate(span) if t % 7 == 0 or t == AHEAD]
+    ix = lambda v: None if not np.isfinite(v) else sig(100 * np.exp(v))
+    seen = 100 * np.exp(np.concatenate([path[np.isfinite(path)], own[np.isfinite(own)]]))
+    date = lambda t: iso(now + pd.Timedelta(days=int(t)))
+    names = [f"From {month(d)}" for _, d in days]
+    state = {'cycles': len(days), 'days': [iso(d) for _, d in days], 'weights': [float(x) for x in w], 'after': after, 'before': before,
+             'avg': float(np.expm1(avg[-1])), 'low': float(np.expm1(lo[-1])), 'high': float(np.expm1(hi[-1])), 'worst': float(np.expm1(fwd.min())),
+             'higher': int((fwd[:, -1] > 0).sum()), 'price': float(px.iloc[-1])}
+    where = f"day {after} after the halving" if after <= DAYS * (1 + SLACK) else f"{before} days before the next halving"
+    mid = lambda t: f"{pct(float(np.expm1(avg[t])))} ({pct(float(np.expm1(lo[t])))} to {pct(float(np.expm1(hi[t])))})"
+    return {'title': 'Earlier cycles from here', 'asof': iso(now), 'state': state,
+            'question': 'What did BTC do in earlier cycles over the year after this day of the halving clock?',
+            'facts': [['Today', f"BTC is {where}. The same day in earlier cycles: {', '.join(day(d) for _, d in days)}."],
+                      ['What followed', f"Weighted average and range of the cycles: after 3 months {mid(91)}, after 6 months {mid(182)}, after 12 months {mid(AHEAD)}. "
+                                        f"{state['higher']} of {len(days)} cycles stood higher after 12 months; on the way the deepest fall was {pct(state['worst'])}."],
+                      ['How it is built', f"Every cycle is set to 100 on its day, taken as the mean over the seven start days around it. The average is the mean of the log paths; the latest cycle counts 1, each one before it half as much "
+                                          f"({', '.join(f'{x:.0%}' for x in w)})."],
+                      ['Own test', 'Built the same way on 413 earlier days since 2018, the average had the direction right on 80% of them but ran too high: what came was about 40% less. '
+                                   'Its typical 12-month error was as large as assuming no change. On this day of the clock, the three earlier cycles each ended above the average of those before them (BT0148).'],
+                      ['Good to know', f"{len(days)} cycles are few, and the oldest ran in a far smaller market. An average of the past, not a forecast."]],
+            'chart': {'log': True, 'unit': 'pts', 'line': 100, 'ticks': [v for v in (12.5, 25, 50, 100, 200, 400, 800, 1600) if seen.min() * .9 <= v <= seen.max() * 1.15],
+                      'series': [['BTC, today = 100', INK], ['Weighted average of earlier cycles', 'wave', 2.5]] + [[n, SHADES[min(i, len(SHADES) - 1)], 1.25] for i, n in enumerate(names)],
+                      'rows': [[date(span[i]), ix(own[i]) if span[i] <= 0 else None, ix(avg[i - RUN_IN]) if span[i] >= 0 else None] + [ix(p[i]) for p in path] for i in keep],
+                      'span': [[date(span[i]), ix(lo[i - RUN_IN]), ix(hi[i - RUN_IN])] for i in keep if span[i] >= 0],
+                      'band_names': [['Range of the cycles', 'gray']]}}

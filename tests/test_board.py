@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 import build                                             # noqa: E402
 from board import clock, path, valuation                 # noqa: E402
-from board.common import read_json                       # noqa: E402
+from board.common import iso, read_json                  # noqa: E402
 from board.conditions import trend                       # noqa: E402
 from board.sources import Sources                        # noqa: E402
 from board.verdict import verdict                        # noqa: E402
@@ -141,6 +141,50 @@ class Dial(unittest.TestCase):
         self.assertTrue(all(y >= x for x, y in zip(pos, pos[1:])))         # the line never runs backwards
         self.assertEqual(d['path'][-1][0], '2026-12-17')
         self.assertAlmostEqual(d['path'][0][1], 1.0, places=3)
+
+
+class Ahead(unittest.TestCase):
+    def test_the_day_is_the_clock_read_backwards(self):
+        c = clock.Clock(*synthetic('2026-12-17'))
+        for d in ('2021-03-03', '2022-06-15', '2024-09-01', '2025-12-01', '2026-12-17'):      # after a halving, in the stretch, before the next
+            d = pd.Timestamp(d)
+            turn, _, _ = clock.dial_position(c, d)
+            k = int(turn) - 1
+            self.assertEqual(clock.dial_day(turn % 1, c.halvings[k], c.halvings[k + 1]), d)
+
+    def test_earlier_cycles_start_on_the_same_day_and_count_less_with_age(self):
+        c = clock.Clock(*synthetic('2026-12-17'))
+        m = clock.ahead_model(c)
+        s, rows, series = m['state'], m['chart']['rows'], m['chart']['series']
+        self.assertEqual(s['cycles'], 4)
+        self.assertEqual([round(w * 15) for w in s['weights']], [8, 4, 2, 1])
+        self.assertLessEqual(s['before'], 550)                             # close to the next halving the day counts back from it
+        self.assertEqual(s['days'], [iso(h - pd.Timedelta(days=s['before'])) for h in reversed(c.halvings[:4])])
+        today = next(r for r in rows if r[0] == m['asof'])
+        self.assertEqual(today[1:], [100.0] * len(series))                 # every line starts at 100 today
+        last = rows[-1]
+        self.assertEqual(last[0], iso(c.now + pd.Timedelta(days=365)))
+        self.assertIsNone(last[1])                                         # BTC itself is not drawn into the future
+        self.assertAlmostEqual(np.log(last[2] / 100), sum(w * np.log(v / 100) for w, v in zip(s['weights'], last[3:])), places=3)
+        lo, hi = m['chart']['span'][-1][1:]
+        self.assertEqual((lo, hi), (min(last[3:]), max(last[3:])))
+        self.assertAlmostEqual(s['avg'], last[2] / 100 - 1, places=2)
+        self.assertLessEqual(s['worst'], s['low'])
+
+    def test_after_a_halving_the_day_counts_forward(self):
+        c = clock.Clock(*synthetic('2028-12-31'))
+        s = clock.ahead_model(c)['state']
+        self.assertLessEqual(s['after'], 550)
+        past = [h for h in c.halvings if h <= c.now]
+        self.assertEqual(s['days'], [iso(h + pd.Timedelta(days=s['after'])) for h in reversed(past[:-1])])
+
+    def test_the_card_says_how_few_cycles_and_that_it_is_the_past(self):
+        m = clock.ahead_model(clock.Clock(*synthetic('2026-12-17')))
+        st = clock.ahead_status(m['state'])
+        self.assertTrue(st.startswith('4 earlier cycles'))
+        self.assertTrue(st.endswith('The past, not a forecast.'))
+        self.assertIn('not a forecast', dict(m['facts'])['Good to know'])
+        self.assertIn('ahead', [k for k, _ in build.CARDS])
 
 
 class Band(unittest.TestCase):
