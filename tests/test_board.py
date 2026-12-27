@@ -1,4 +1,6 @@
 """Offline tests: the sentence at the top for every phase, the clock after a new cycle, the fallback. python -m unittest"""
+import hashlib
+import json
 import os
 import sys
 import unittest
@@ -10,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 import build                                             # noqa: E402
 from board import clock, path, valuation                 # noqa: E402
-from board.common import iso, read_json                  # noqa: E402
+from board.common import iso, read_json, sig             # noqa: E402
 from board.conditions import trend                       # noqa: E402
 from board.sources import Sources                        # noqa: E402
 from board.verdict import verdict                        # noqa: E402
@@ -154,7 +156,7 @@ class Ahead(unittest.TestCase):
 
     def test_earlier_cycles_start_on_the_same_day_and_count_less_with_age(self):
         c = clock.Clock(*synthetic('2026-12-17'))
-        m = clock.ahead_model(c)
+        m = clock.ahead_fresh(c)
         s, rows, series = m['state'], m['chart']['rows'], m['chart']['series']
         self.assertEqual(s['cycles'], 4)
         self.assertEqual([round(w * 15) for w in s['weights']], [8, 4, 2, 1])
@@ -173,14 +175,14 @@ class Ahead(unittest.TestCase):
 
     def test_after_a_halving_the_day_counts_forward(self):
         c = clock.Clock(*synthetic('2028-12-31'))
-        s = clock.ahead_model(c)['state']
+        s = clock.ahead_fresh(c)['state']
         self.assertLessEqual(s['after'], 550)
         past = [h for h in c.halvings if h <= c.now]
         self.assertEqual(s['days'], [iso(h + pd.Timedelta(days=s['after'])) for h in reversed(past[:-1])])
 
     def test_four_years_are_one_turn_of_the_dial(self):
         c = clock.Clock(*synthetic('2026-12-17'))
-        m = clock.ahead_model(c)
+        m = clock.ahead_fresh(c)
         s, ch = m['state'], m['chart']
         end, gap = pd.Timestamp(s['end_date']), pd.Timedelta(days=3)
         self.assertTrue(1440 <= (end - c.now).days <= 1470)
@@ -193,7 +195,7 @@ class Ahead(unittest.TestCase):
         self.assertTrue(s['top'] >= s['end'] and s['top_date'] <= s['dip_date'] <= s['end_date'])
 
     def test_the_card_says_how_thin_it_is_and_that_it_is_the_past(self):
-        m = clock.ahead_model(clock.Clock(*synthetic('2026-12-17')))
+        m = clock.ahead_fresh(clock.Clock(*synthetic('2026-12-17')))
         s, last = m['state'], m['chart']['rows'][-1]
         self.assertEqual((s['cycles'], len(s['over_top']), len(s['over_end'])), (4, 3, 3))
         p0 = float(f"{s['price']:.4g}")
@@ -207,6 +209,94 @@ class Ahead(unittest.TestCase):
         self.assertIn('After 12 months', facts['What followed'])
         self.assertIn('not a forecast', facts['Good to know'])
         self.assertEqual([k for k, _ in build.CARDS].count('ahead'), 1)
+
+
+class Fixed(unittest.TestCase):
+    """The average is fixed once; a build only draws BTC since that day over it."""
+
+    def fixed(self):
+        return json.loads(json.dumps(clock.ahead_fresh(clock.Clock(*synthetic('2026-12-17'))), default=float))
+
+    def test_the_average_stays_as_it_was_fixed(self):
+        f = self.fixed()
+        for end in ('2026-12-17', '2027-03-01', '2028-08-15'):
+            m = clock.ahead_since(clock.Clock(*synthetic(end)), f)
+            kept = {r[0]: r[2:] for r in m['chart']['rows']}
+            for r in f['chart']['rows']:
+                self.assertEqual(kept[r[0]], r[2:])                            # the average and every cycle, on every drawn day
+            self.assertEqual(m['chart']['span'], f['chart']['span'])
+            self.assertEqual({k: m['state'][k] for k in f['state']}, f['state'])
+            self.assertEqual((m['state']['fixed'], m['asof'], m['chart']['line']), ('2026-12-17', end, f['chart']['line']))
+
+    def test_btc_since_that_day_is_drawn_over_it(self):
+        f = self.fixed()
+        px, h = synthetic('2027-03-01')
+        m = clock.ahead_since(clock.Clock(px, h), f)
+        old, rows = {r[0]: r for r in f['chart']['rows']}, {r[0]: r for r in m['chart']['rows']}
+        for d, r in rows.items():
+            if d <= '2026-12-17':
+                self.assertEqual(r, old[d])                                    # up to the day: as fixed
+            elif d <= '2027-03-01':
+                self.assertEqual(r[1], sig(px[pd.Timestamp(d)]))               # since then: the close of the day
+            else:
+                self.assertIsNone(r[1])                                        # BTC is not drawn into the future
+        self.assertEqual(len(rows), len(old) + 1)                              # the latest day is not a drawn day: one row more
+        a, today, b = old['2027-02-25'], rows['2027-03-01'], old['2027-03-04']
+        for u, x, v in zip(a[2:], today[2:], b[2:]):
+            self.assertAlmostEqual(np.log(x), np.log(u) + 4 / 7 * np.log(v / u), places=3)
+        s = m['state']
+        self.assertEqual((s['since'], s['now'], s['path']), (74, float(px.iloc[-1]), today[2]))
+        self.assertAlmostEqual(s['gap'], px.iloc[-1] / today[2] - 1, places=9)
+        c0 = clock.Clock(*synthetic('2026-12-17'))                             # read off between two drawn days, against the average of that very day
+        exact = f['state']['price'] * np.exp(clock.earlier(c0, pd.Timestamp(f['state']['end_date']))['avg'][74])
+        self.assertLess(abs(today[2] / exact - 1), .01)
+
+    def test_on_the_day_itself_btc_is_at_the_average(self):
+        f = self.fixed()
+        m = clock.ahead_since(clock.Clock(*synthetic('2026-12-17')), f)
+        self.assertEqual((m['state']['gap'], m['state']['since'], m['chart']['rows']), (0, 0, f['chart']['rows']))
+        self.assertIn('BTC is now at it.', clock.ahead_status(m['state']))
+        self.assertNotIn('Since then', dict(m['facts']))
+
+    def test_the_card_names_the_day_and_the_distance(self):
+        m = clock.ahead_since(clock.Clock(*synthetic('2027-03-01')), self.fixed())
+        self.assertRegex(clock.ahead_status(m['state']), r'^Average of 4 earlier cycles, fixed on Dec\u00a017, 2026 at \$[\d,]+\. BTC is now \d+% (above|below) it\. '
+                                                         r'It peaks at \$[\d,]+ in \w{3} \d{4}; such averages ran [\d.]+ to [\d.]+ times too high before\.$')
+        facts = dict(m['facts'])
+        self.assertIn('not recalculated', facts['Fixed'])
+        self.assertIn('74 days on', facts['Since then'])
+        self.assertTrue(facts['Dec\u00a017, 2026'].startswith('BTC was '))
+        self.assertNotIn('today', ' '.join(v for _, v in m['facts']).lower())  # the kept texts speak of that day
+        self.assertIn('Dec\u00a017, 2026', m['question'])
+
+    def test_before_the_day_the_build_keeps_its_last_version(self):
+        with self.assertRaises(RuntimeError):
+            clock.ahead_since(clock.Clock(*synthetic('2026-11-30')), self.fixed())
+
+    def test_past_the_end_of_the_chart_nothing_is_added(self):
+        f = self.fixed()
+        px, h = synthetic('2031-06-30')
+        m = clock.ahead_since(clock.Clock(px, h), f)
+        last = m['chart']['rows'][-1]
+        self.assertEqual((len(m['chart']['rows']), last[1], m['asof']), (len(f['chart']['rows']), sig(px[pd.Timestamp(last[0])]), '2031-06-30'))
+
+    def test_the_file_in_the_repo_is_the_version_of_the_first_day(self):
+        with open(clock.FIXED, 'rb') as fh:
+            raw = fh.read()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), '32cf6e12e2a73faa77ee2a12b16b302214525a3ed48cdbb4bc16db4f4003a2d9')   # replaced only on purpose: tools/fix_ahead.py
+        f = json.loads(raw)
+        self.assertEqual((f['asof'], round(f['state']['price'])), ('2026-12-25', 50200))
+        self.assertEqual(set(next(r for r in f['chart']['rows'] if r[0] == f['asof'])[1:]), {50200.0})
+
+    def test_a_build_reads_the_file_and_leaves_it_alone(self):
+        with open(clock.FIXED, 'rb') as fh:
+            before = fh.read()
+        c = clock.Clock(*synthetic('2027-03-01'))
+        m = clock.ahead_model(c)
+        self.assertEqual((m['state']['fixed'], m['state']['since']), ('2026-12-25', 66))
+        with open(clock.FIXED, 'rb') as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertNotIn('fixed', clock.ahead_model(c, fixed=None)['state'])   # without a file: the average taken from today
 
 
 class Band(unittest.TestCase):

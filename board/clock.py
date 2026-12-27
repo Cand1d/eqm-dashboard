@@ -1,10 +1,13 @@
 """Halving clock: lows about 500 days before a halving, tops about 500 days after it, each give or take 10% (BT0132),
-the same clock as calendar years (BT0121) and as a holding rule, and what earlier cycles did from today's day of the
-clock on (BT0148). One clock in four views."""
+the same clock as calendar years (BT0121) and as a holding rule, and what earlier cycles did from one fixed day of the
+clock on, with BTC since that day drawn over it (BT0148). One clock in four views."""
+import os
+import re
+
 import numpy as np
 import pandas as pd
 
-from .common import GRAY, HIGH, INK, LOW, day, iso, month, pct, rows, sig, usd
+from .common import GRAY, HIGH, INK, LOW, day, iso, month, off, pct, read_json, rows, sig, usd
 
 HALV = 210000
 DAYS, SLACK = 500, 0.10      # the rule: 500 days before and after a halving, +/- 10%
@@ -202,6 +205,8 @@ GENESIS = pd.Timestamp('2009-01-03')      # the cycle before the first halving s
 RUN_IN = 84                               # days drawn before today
 BLUR = 3                                  # the day is known to about a week (the next halving is an estimate): 7-day mean of the log price
 SHADES = [GRAY, 'gray2', 'gray3', 'gray4']
+# The average of earlier cycles as it was published once. A build only reads this file; tools/fix_ahead.py writes it, by hand.
+FIXED = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ahead_fixed.json')
 
 
 def same_day(c, d, n):
@@ -267,18 +272,61 @@ def earlier_facts(c, e):
 
 
 def ahead_status(a):
-    """How many cycles it rests on, the top and the end of the average in dollars, how far such an average has run too high,
-    and that it is the past: all of it belongs on the card itself, not behind the i."""
+    """On the card itself: the day the average was fixed, how far BTC is from it now, where the average peaks and how far
+    such averages have run too high. Without a fixed version: the average taken from today, and that it is the past."""
     at = lambda k: usd(a['price'] * (1 + a[k]))
     over = a['over_top'] + a['over_end']
-    wide = f" Such averages ran {min(over):.1f} to {max(over):.1f} times too high before." if over else ''
+    wide = f"such averages ran {min(over):.1f} to {max(over):.1f} times too high before" if over else ''
+    if 'fixed' in a:
+        gap = 'at it' if abs(a['gap']) < .005 else f"{off(a['gap'])} it"
+        return (f"Average of {a['cycles']} earlier cycles, fixed on {day(a['fixed'])} at {usd(a['price'])}. BTC is now {gap}. "
+                f"It peaks at {at('top')} in {month(a['top_date'])}" + (f'; {wide}.' if wide else '.'))
     return (f"{a['cycles']} earlier cycles, recent ones weighted higher: average highest at {at('top')} in {month(a['top_date'])} ({pct(a['top'])}), "
-            f"{at('end')} at the end in {month(a['end_date'])} ({pct(a['end'])}).{wide} The past, not a forecast.")
+            f"{at('end')} at the end in {month(a['end_date'])} ({pct(a['end'])})." + (f' S{wide[1:]}.' if wide else '') + ' The past, not a forecast.')
 
 
-def ahead_model(c):
+def ahead_since(c, f):
+    """The average as it was published on one day (ahead_fixed.json, kept unchanged), with BTC since that day drawn over it.
+    Nothing of the average is recalculated. BTC is added on the days the chart draws and on the latest day; the distance
+    compares the latest close with the average for that day, read off between the two drawn days around it."""
+    px = c.px.reindex(pd.date_range(c.px.index[0], c.px.index[-1], freq='D')).ffill()
+    start, st = pd.Timestamp(f['asof']), f['state']
+    if px.index[-1] < start:
+        raise RuntimeError(f"prices end before {iso(start)}, the day the average was fixed")
+    table = [list(r) for r in f['chart']['rows']]
+    now = min(px.index[-1], pd.Timestamp(table[-1][0]))                  # past the last day of the chart nothing is added
+    for r in table:
+        if start < pd.Timestamp(r[0]) <= now:
+            r[1] = sig(px[pd.Timestamp(r[0])])
+    i = next(k for k, r in enumerate(table) if r[0] >= iso(now))
+    if table[i][0] != iso(now):                                          # the latest day lies between two drawn days
+        a, b = table[i - 1], table[i]
+        t = (now - pd.Timestamp(a[0])).days / (pd.Timestamp(b[0]) - pd.Timestamp(a[0])).days
+        table.insert(i, [iso(now), sig(px[now])] + [None if u is None or v is None else sig(float(np.exp(np.log(u) + t * np.log(v / u)))) for u, v in zip(a[2:], b[2:])])
+    price, avg = (st['price'], st['price']) if now == start else (float(px[now]), float(table[i][2]))
+    gap, since = price / avg - 1, int((now - start).days)
+    seen = [v for r in table for v in r[1:] if v is not None]
+    steps = (1, 2, 5) if max(seen) / min(seen) < 60 else (1, 3)
+    ticks = sorted(set(f['chart']['ticks']) | {m * 10 ** x for x in range(9) for m in steps if min(seen) * .9 <= m * 10 ** x <= max(seen) * 1.15})
+    then = lambda text: re.sub(r"\btoday('s)?\b", lambda m: 'that day' + (m.group(1) or ''), text)
+    facts = [['Fixed', f"The average is kept as it was published on {day(start)}, starting from {usd(st['price'])}. It is not recalculated; the BTC line shows what happened since."]]
+    if since:
+        facts.append(['Since then', f"{since} days on, BTC is at {usd(price)} and the average at {usd(avg)}: BTC is {'at it' if abs(gap) < .005 else off(gap) + ' it'}."])
+    facts += [[day(start), then(v).replace('BTC is ', 'BTC was ', 1)] if k == 'Today' else [k, then(v)] for k, v in f['facts']]
+    return {'title': f['title'], 'asof': iso(px.index[-1]),
+            'state': {**st, 'fixed': iso(start), 'now': price, 'path': avg, 'gap': gap, 'since': since},
+            'question': f"What did BTC do in earlier cycles over the four years from where the halving clock stood on {day(start)}, and what has it done since?",
+            'facts': facts, 'chart': {**f['chart'], 'rows': table, 'ticks': ticks}}
+
+
+def ahead_model(c, fixed=FIXED):
+    """The card: the fixed average with BTC since (ahead_since). Without a fixed file, the average taken from today (ahead_fresh)."""
+    return ahead_since(c, read_json(fixed)) if fixed and os.path.exists(fixed) else ahead_fresh(c)
+
+
+def ahead_fresh(c):
     """What earlier cycles did over the four years from today's day of the clock: one turn of the dial, from today to the same day of the next cycle. The latest earlier cycle
-    ends today, so the turn stops the few days short that the seven-day mean needs."""
+    ends today, so the turn stops the few days short that the seven-day mean needs. The card shows this once, fixed (ahead_since); this function builds a new one."""
     now = c.px.index[-1]
     turn, _, _ = dial_position(c, now)
     k = int(turn) - 1
